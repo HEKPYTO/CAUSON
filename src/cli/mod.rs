@@ -1,7 +1,11 @@
+use std::io::Write;
+use std::path::Path;
+
 use clap::{Args, Parser, Subcommand};
 
 use crate::config::{Config, Estimator, OutputFormat};
 use crate::error::CausonError;
+use crate::input::{ColumnKind, read_table};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -117,10 +121,22 @@ impl Cli {
     pub fn run(self) -> Result<(), CausonError> {
         match self.command {
             Command::Analyze(args) => {
-                let _config = args.into_config()?;
-                Err(CausonError::Data(
-                    "analysis failed: estimator pipeline is not available".to_string(),
-                ))
+                let input = args.input.clone();
+                let config = args.into_config()?;
+                crate::validate_supported(&config)?;
+                let columns = [
+                    (config.source.as_str(), ColumnKind::Discrete),
+                    (config.target.as_str(), ColumnKind::Discrete),
+                ];
+                let table = read_table(Path::new(&input), &columns)?;
+                let report = crate::analyze(&table, &config)?;
+                let output = report.to_jsonl();
+                let mut stdout = std::io::stdout().lock();
+                stdout
+                    .write_all(output.as_bytes())
+                    .map_err(CausonError::Io)?;
+                stdout.flush().map_err(CausonError::Io)?;
+                Ok(())
             }
         }
     }

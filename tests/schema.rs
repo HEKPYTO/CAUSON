@@ -1,6 +1,7 @@
 use causon::{Estimator, OutputFormat, Report, SCHEMA_VERSION, WindowBounds, WindowResult};
 
 const EXPECTED_ROW: &str = "{\"v\":1,\"window\":{\"start\":0,\"end\":500},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":7,\"alpha\":0.05,\"estimate\":1.038657,\"p_value\":0.01,\"q_value\":0.02}";
+const EXPECTED_NULL_ROW: &str = "{\"v\":1,\"window\":{\"start\":0,\"end\":500},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":7,\"alpha\":0.05,\"estimate\":1.038657,\"p_value\":null,\"q_value\":null}";
 
 fn fixed_row() -> WindowResult {
     WindowResult {
@@ -15,8 +16,16 @@ fn fixed_row() -> WindowResult {
         seed: 7,
         alpha: 0.05,
         estimate: 1.038657,
-        p_value: 0.01,
-        q_value: 0.02,
+        p_value: Some(0.01),
+        q_value: Some(0.02),
+    }
+}
+
+fn null_row() -> WindowResult {
+    WindowResult {
+        p_value: None,
+        q_value: None,
+        ..fixed_row()
     }
 }
 
@@ -29,6 +38,14 @@ fn jsonl_row_matches_frozen_schema() {
 }
 
 #[test]
+fn null_p_and_q_values_serialize_as_null_in_field_order() {
+    let report = Report {
+        rows: vec![null_row()],
+    };
+    assert_eq!(report.to_jsonl(), format!("{EXPECTED_NULL_ROW}\n"));
+}
+
+#[test]
 fn empty_report_serializes_to_empty_string() {
     let report = Report { rows: Vec::new() };
     assert_eq!(report.to_jsonl(), "");
@@ -37,11 +54,11 @@ fn empty_report_serializes_to_empty_string() {
 #[test]
 fn multiple_rows_are_newline_delimited_with_trailing_newline() {
     let report = Report {
-        rows: vec![fixed_row(), fixed_row()],
+        rows: vec![fixed_row(), null_row()],
     };
     assert_eq!(
         report.to_jsonl(),
-        format!("{EXPECTED_ROW}\n{EXPECTED_ROW}\n")
+        format!("{EXPECTED_ROW}\n{EXPECTED_NULL_ROW}\n")
     );
 }
 

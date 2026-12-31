@@ -1,5 +1,10 @@
+mod common;
+
+use std::path::Path;
+
 use causon::{Cli, Command, Config, Estimator, OutputFormat};
 use clap::Parser;
+use common::TempFile;
 
 fn parse_config(args: &[&str]) -> Config {
     let cli = Cli::try_parse_from(args).expect("valid cli");
@@ -299,12 +304,91 @@ fn missing_required_options_exit_two() {
     ]);
 }
 
-#[test]
-fn valid_analyze_exits_one_with_data_error() {
-    let output = run(&["analyze", "input.csv", "--source", "X", "--target", "Y"]);
-    assert_eq!(output.status.code(), Some(1));
+fn run_analyze(path: &Path, extra: &[&str]) -> std::process::Output {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_causon"));
+    command
+        .arg("analyze")
+        .arg(path)
+        .args(["--source", "X", "--target", "Y"]);
+    command.args(extra).output().expect("run causon")
+}
+
+fn assert_error_exit(path: &Path, extra: &[&str], code: i32, needle: &str) {
+    let output = run_analyze(path, extra);
+    assert_eq!(output.status.code(), Some(code), "path: {}", path.display());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("estimator pipeline"), "stderr: {stderr}");
+    assert!(!stderr.trim().is_empty(), "path: {}", path.display());
     assert!(!stderr.contains("panicked"), "stderr: {stderr}");
-    assert!(output.stdout.is_empty());
+    assert!(stderr.contains(needle), "stderr: {stderr}");
+    assert!(output.stdout.is_empty(), "path: {}", path.display());
+}
+
+fn assert_usage_before_open(path: &Path, extra: &[&str]) {
+    assert_error_exit(path, extra, 2, "usage error");
+}
+
+fn assert_success_snapshot(path: &Path) {
+    let output = run_analyze(path, &[]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let expected = "{\"v\":1,\"window\":{\"start\":0,\"end\":6},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":0,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":null,\"q_value\":null}\n";
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("utf8 stdout"),
+        expected
+    );
+}
+
+#[test]
+fn csv_success_emits_schema_snapshot() {
+    let file = TempFile::new("success.csv", "X,Y\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n");
+    assert_success_snapshot(file.path());
+}
+
+#[test]
+fn jsonl_success_emits_schema_snapshot() {
+    let file = TempFile::new(
+        "success.jsonl",
+        "{\"X\":0,\"Y\":1}\n{\"X\":0,\"Y\":1}\n{\"X\":0,\"Y\":1}\n{\"X\":0,\"Y\":1}\n{\"X\":0,\"Y\":1}\n{\"X\":0,\"Y\":1}\n",
+    );
+    assert_success_snapshot(file.path());
+}
+
+#[test]
+fn unsupported_settings_exit_two_with_missing_or_malformed_input() {
+    let missing =
+        std::env::temp_dir().join(format!("causon-cli-{}-missing.csv", std::process::id()));
+    let malformed = TempFile::new("malformed-unsupported.jsonl", "{not json\n");
+    assert_usage_before_open(&missing, &["--estimator", "ordinal"]);
+    assert_usage_before_open(malformed.path(), &["--estimator", "ordinal"]);
+    assert_usage_before_open(&missing, &["--estimator", "kernel"]);
+    assert_usage_before_open(malformed.path(), &["--estimator", "kernel"]);
+    assert_usage_before_open(&missing, &["--estimator", "ksg"]);
+    assert_usage_before_open(malformed.path(), &["--estimator", "ksg"]);
+    assert_usage_before_open(&missing, &["--window", "10"]);
+    assert_usage_before_open(malformed.path(), &["--window", "10"]);
+    assert_usage_before_open(&missing, &["--window", "10", "--hop", "5"]);
+    assert_usage_before_open(malformed.path(), &["--window", "10", "--hop", "5"]);
+    assert_usage_before_open(&missing, &["--format", "table"]);
+    assert_usage_before_open(malformed.path(), &["--format", "table"]);
+}
+
+#[test]
+fn malformed_inputs_exit_one_without_panic() {
+    let wrong_fields = TempFile::new("wrong-fields.csv", "X,Y\n1\n");
+    assert_error_exit(wrong_fields.path(), &[], 1, "data error");
+
+    let malformed_json = TempFile::new("malformed.jsonl", "{\"X\":1,\"Y\":2}\n{\"X\":\n");
+    assert_error_exit(malformed_json.path(), &[], 1, "data error");
+
+    let bad_number = TempFile::new("bad-number.csv", "X,Y\n1.5,2\n2,3\n");
+    assert_error_exit(bad_number.path(), &[], 1, "data error");
+
+    let short = TempFile::new("short.csv", "X,Y\n1,2\n");
+    assert_error_exit(short.path(), &[], 1, "data error");
+
+    let missing = std::env::temp_dir().join(format!(
+        "causon-cli-{}-does-not-exist.csv",
+        std::process::id()
+    ));
+    assert_error_exit(&missing, &[], 1, "io error");
 }

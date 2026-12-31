@@ -7,39 +7,53 @@
 | Variant | Payload | Exit code | Meaning |
 | --- | --- | --- | --- |
 | `Io(std::io::Error)` | Standard I/O error | `1` | File or stream I/O failure |
-| `Data(String)` | Message | `1` | Invalid or unusable input data |
+| `Data(String)` | Message | `1` | Invalid or unusable input data or estimation result |
 | `Usage(String)` | Message | `2` | Invalid command usage or configuration |
+
+## Display
+
+`Display` formats each variant on one line:
+
+| Variant | Format |
+| --- | --- |
+| `Io` | `io error: <message>` |
+| `Data` | `data error: <message>` |
+| `Usage` | `usage error: <message>` |
+
+Embedded newlines in the message are collapsed to spaces. `std::error::Error::source` returns the inner `std::io::Error` for `Io` and `None` for `Data` and `Usage`. `From<std::io::Error>` converts into `CausonError::Io`.
 
 ## Exit Codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success |
+| `0` | Success, including `--help` and `--version` |
 | `1` | Data or I/O error |
 | `2` | Usage error |
 
-`Display` prints one message per line. User data errors do not panic.
+`CausonError::exit_code` maps `Io` and `Data` to `1` and `Usage` to `2`. On failure, the CLI writes the formatted error as one stderr line and emits no stdout. Data errors do not panic.
 
 ## Usage Error Sources
 
-`Config::validate` returns usage errors for:
+Usage errors with exit code `2` come from:
 
-- Empty `source` or `target`.
-- Non-finite `alpha` or `alpha` outside `(0, 1)`.
-- `window` equal to `Some(0)`.
-- `hop` equal to `Some(0)`.
-- `hop` set without `window`.
-- Any zero lag value.
-- Zero `surrogates`.
+- Invalid CLI values: malformed `--lags`, invalid numeric or enum arguments, missing required arguments, zero `--window` or `--hop`, zero lag values, zero `--surrogates`, non-finite `--alpha`, or `--alpha` outside `(0, 1)`.
+- `Config::validate` failures: empty `source` or `target`, non-finite or out-of-range `alpha`, `window` equal to `Some(0)`, `hop` equal to `Some(0)`, `hop` without `window`, zero lag values, or zero `surrogates`.
+- Unsupported `analyze` settings: estimator other than `discrete`, `format: table`, or a set `window` or `hop`.
 
-## Current CLI Errors
+Unsupported settings are rejected before the input file is opened.
 
-- Invalid command values and `--hop` without `--window` produce usage errors with exit code `2`.
-- Valid `analyze` arguments parse and validate `Config`, then produce a data error with exit code `1` because no estimator pipeline is attached.
-- I/O failures during file access produce `Io` errors with exit code `1`.
+## Data and I/O Error Sources
+
+- `Io` errors cover input file open and read failures.
+- `Data` errors cover empty input, malformed CSV or JSONL content, missing or invalid selected column values, missing, wrong-kind, mismatched, empty, or short selected columns, a series too short to form embedding rows, and a non-finite estimate.
+
+See [input/README.md](../input/README.md) for input rules, [estimate/README.md](../estimate/README.md) for estimator guards, and [cli/README.md](../cli/README.md) for command behavior.
 
 ## Related Documentation
 
 - [Project README](../../README.md)
 - [CLI reference](../cli/README.md)
 - [Library source overview](../README.md)
+- [Input reference](../input/README.md)
+- [Estimate reference](../estimate/README.md)
+- [Report reference](../report/README.md)
