@@ -10,7 +10,7 @@ fn base_config(source: &str, target: &str) -> Config {
         hop: None,
         estimator: Estimator::Discrete,
         lags: [1, 1],
-        surrogates: 199,
+        surrogates: 1,
         alpha: 0.05,
         seed: 7,
         format: OutputFormat::Jsonl,

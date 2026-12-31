@@ -23,8 +23,8 @@ pub struct WindowResult {
     pub seed: u64,
     pub alpha: f64,
     pub estimate: f64,
-    pub p_value: Option<f64>,
-    pub q_value: Option<f64>,
+    pub p_value: f64,
+    pub q_value: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

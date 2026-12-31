@@ -45,9 +45,14 @@ Unsupported settings are rejected before the input file is opened.
 ## Data and I/O Error Sources
 
 - `Io` errors cover input file open and read failures.
-- `Data` errors cover empty input, malformed CSV or JSONL content, missing or invalid selected column values, missing, wrong-kind, mismatched, empty, or short selected columns, a series too short to form embedding rows, and a non-finite estimate.
+- `Data` errors cover empty input, malformed CSV or JSONL content, missing or invalid selected column values, missing, wrong-kind, mismatched, empty, or short selected columns, a series too short to form embedding rows, and a non-finite observed estimate.
+- A non-finite surrogate estimate during `analyze` returns `Data`.
+- `surrogate::circular_shift_indices` returns `Data` when `len < 2`.
+- `surrogate::block_shuffle` returns `Data` when `block_len == 0`.
+- `stats::empirical_p_value` returns `Data` when `surrogates == 0` or `exceedances > surrogates`.
+- `stats::benjamini_hochberg` returns `Data` when any p-value is non-finite or outside `(0, 1]`.
 
-See [input/README.md](../input/README.md) for input rules, [estimate/README.md](../estimate/README.md) for estimator guards, and [cli/README.md](../cli/README.md) for command behavior.
+See [input/README.md](../input/README.md) for input rules, [estimate/README.md](../estimate/README.md) for estimator guards, [surrogate/README.md](../surrogate/README.md) for null generator guards, [stats/README.md](../stats/README.md) for statistical guards, and [cli/README.md](../cli/README.md) for command behavior.
 
 ## Related Documentation
 
@@ -56,4 +61,6 @@ See [input/README.md](../input/README.md) for input rules, [estimate/README.md](
 - [Library source overview](../README.md)
 - [Input reference](../input/README.md)
 - [Estimate reference](../estimate/README.md)
+- [Surrogate reference](../surrogate/README.md)
+- [Stats reference](../stats/README.md)
 - [Report reference](../report/README.md)

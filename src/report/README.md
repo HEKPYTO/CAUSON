@@ -17,41 +17,33 @@
 | `seed` | integer | Configured seed |
 | `alpha` | number | Significance threshold |
 | `estimate` | number | MLE transfer entropy estimate |
-| `p_value` | number or `null` | Seeded surrogate p-value; `null` when absent |
-| `q_value` | number or `null` | Benjamini-Hochberg adjusted value; `null` when absent |
+| `p_value` | number | Numeric `f64` empirical surrogate p-value |
+| `q_value` | number | Numeric `f64` Benjamini-Hochberg adjusted value |
 
 `window` has fields `start` and `end`. For the full-series window, `window` is `{"start":0,"end":n}` where `n` is the selected column length.
 
-## Optional p and q Values
+## Numeric p and q Values
 
-`p_value` and `q_value` are `Option<f64>` fields:
+`p_value` and `q_value` are numeric `f64` fields serialized as JSON numbers. Valid `analyze` output always populates both.
 
-- When surrogate results are absent, both serialize as JSON `null`.
-- When surrogate results are present, both serialize as JSON numbers.
+- `p_value` is `(1 + count(surrogate >= observed)) / (surrogates + 1)`, computed from default circular-shift surrogate estimates, with p in `(0, 1]`.
+- `q_value` is adjusted with Benjamini-Hochberg FDR across the window family. Currently one full-series window is produced, so `q_value` equals `p_value` for the row.
 
-Current `causon analyze` output performs no surrogate computation. Both fields serialize as `null`, and `surrogates` records the configured count.
+See [stats/README.md](../stats/README.md) for the adjustment formula and examples and [surrogate/README.md](../surrogate/README.md) for the null generators.
 
-## Schema Examples
+## Schema Example
 
 Schema `v:1` with numeric `p_value` and `q_value`:
 
 ```json
-{"v":1,"window":{"start":0,"end":500},"source":"X","target":"Y","measure":"transfer_entropy","estimator":"discrete","lags":[1,1],"surrogates":199,"seed":7,"alpha":0.05,"estimate":1.038657,"p_value":0.01,"q_value":0.02}
-```
-
-Current `causon analyze` output with `null` values:
-
-```json
-{"v":1,"window":{"start":0,"end":500},"source":"X","target":"Y","measure":"transfer_entropy","estimator":"discrete","lags":[1,1],"surrogates":199,"seed":7,"alpha":0.05,"estimate":1.038657,"p_value":null,"q_value":null}
+{"v":1,"window":{"start":0,"end":8},"source":"X","target":"Y","measure":"transfer_entropy","estimator":"discrete","lags":[1,1],"surrogates":199,"seed":0,"alpha":0.05,"estimate":0.0,"p_value":1.0,"q_value":1.0}
 ```
 
 ## Report
 
-`Report` holds `Vec<WindowResult>`. `Report::to_jsonl()` produces one compact JSON object per line in field order above. For non-empty reports, output ends with a newline.
+`Report` holds `Vec<WindowResult>`. `Report::to_jsonl()` produces one compact JSON object per line in field order above. For non-empty reports, output ends with a newline. An empty report serializes to an empty string.
 
-Current `causon analyze` output is one full-series `WindowResult` row with `estimate` from `infomeasure` MLE transfer entropy and `p_value` and `q_value` equal to `null`.
-
-Analysis assumes stationary series. Results report directed information, not proof of causation.
+Valid `causon analyze` output is one full-series `WindowResult` row with `estimate` from `infomeasure` MLE transfer entropy, `p_value` from the default circular-shift surrogates, and `q_value` from Benjamini-Hochberg FDR. Analysis assumes stationary series. Results report directed information, not proof of causation.
 
 ## Related Documentation
 
@@ -61,3 +53,5 @@ Analysis assumes stationary series. Results report directed information, not pro
 - [Error reference](../error/README.md)
 - [Input reference](../input/README.md)
 - [Estimate reference](../estimate/README.md)
+- [Surrogate reference](../surrogate/README.md)
+- [Stats reference](../stats/README.md)

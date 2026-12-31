@@ -4,6 +4,8 @@ pub mod error;
 mod estimate;
 pub mod input;
 pub mod report;
+pub mod stats;
+pub mod surrogate;
 
 pub use cli::{AnalyzeArgs, Cli, Command};
 pub use config::{Config, Estimator, OutputFormat};
@@ -84,7 +86,23 @@ pub fn analyze(input: &Table, config: &Config) -> Result<Report, CausonError> {
     }
     let estimate =
         crate::estimate::discrete_transfer_entropy(source_values, target_values, config.lags)?;
-    let row = WindowResult {
+    let shift_indices = crate::surrogate::circular_shift_indices(
+        source_values.len(),
+        config.surrogates,
+        config.seed,
+    )?;
+    let exceedances = shift_indices.into_iter().try_fold(0usize, |count, shift| {
+        let shifted_source = crate::surrogate::circular_shift(source_values, shift);
+        let surrogate_estimate = crate::estimate::discrete_transfer_entropy(
+            &shifted_source,
+            target_values,
+            config.lags,
+        )?;
+        Ok::<usize, CausonError>(count + usize::from(surrogate_estimate >= estimate))
+    })?;
+    let p_value = crate::stats::empirical_p_value(exceedances, config.surrogates)?;
+    let q_value = crate::stats::benjamini_hochberg(&[p_value])?[0];
+    let rows = vec![WindowResult {
         v: SCHEMA_VERSION,
         window: WindowBounds {
             start: 0,
@@ -99,8 +117,8 @@ pub fn analyze(input: &Table, config: &Config) -> Result<Report, CausonError> {
         seed: config.seed,
         alpha: config.alpha,
         estimate,
-        p_value: None,
-        q_value: None,
-    };
-    Ok(Report { rows: vec![row] })
+        p_value,
+        q_value,
+    }];
+    Ok(Report { rows })
 }

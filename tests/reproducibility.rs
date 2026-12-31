@@ -69,7 +69,6 @@ fn valid_analyze_output_is_byte_identical_across_runs() {
     assert_eq!(first.stdout, second.stdout);
     assert_eq!(first.stderr, second.stderr);
     let stdout = String::from_utf8(first.stdout).expect("utf8 stdout");
-    assert!(stdout.starts_with("{\"v\":1,"), "{stdout}");
-    assert!(stdout.ends_with('\n'), "{stdout}");
-    assert_eq!(stdout.lines().count(), 1);
+    let expected = "{\"v\":1,\"window\":{\"start\":0,\"end\":8},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[2,3],\"surrogates\":199,\"seed\":7,\"alpha\":0.05,\"estimate\":0.2772588722239781,\"p_value\":1.0,\"q_value\":1.0}\n";
+    assert_eq!(stdout, expected);
 }

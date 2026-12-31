@@ -43,7 +43,7 @@ fn single_window_constant_series_matches_schema_snapshot() {
         ("Y".to_string(), Column::Discrete(vec![1; 8])),
     ]);
     let report = analyze(&input, &base_config()).expect("analyze");
-    let expected = "{\"v\":1,\"window\":{\"start\":0,\"end\":8},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":7,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":null,\"q_value\":null}\n";
+    let expected = "{\"v\":1,\"window\":{\"start\":0,\"end\":8},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":7,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":1.0,\"q_value\":1.0}\n";
     assert_eq!(report.to_jsonl(), expected);
 }
 
@@ -67,8 +67,8 @@ fn config_metadata_is_copied_to_the_single_row() {
     assert_eq!(row.alpha, 0.1);
     assert_eq!(row.seed, 42);
     assert!(row.estimate.is_finite());
-    assert_eq!(row.p_value, None);
-    assert_eq!(row.q_value, None);
+    assert_eq!(row.p_value, 1.0);
+    assert_eq!(row.q_value, 1.0);
 }
 
 #[test]

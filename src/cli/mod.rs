@@ -28,7 +28,7 @@ pub enum Command {
 #[derive(Debug, Clone, Args)]
 #[command(
     about = "Analyze directed information between source and target columns",
-    long_about = "Analyze directed information between source and target columns.\n\nResults report directed information, not proof of causation."
+    long_about = "Analyze directed information between source and target columns.\n\nDiscrete p-values use seeded circular-shift surrogates and q-values use Benjamini-Hochberg FDR across rows.\n\nResults report directed information, not proof of causation."
 )]
 pub struct AnalyzeArgs {
     #[arg(value_name = "INPUT", help = "Input data file")]

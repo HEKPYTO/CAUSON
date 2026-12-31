@@ -93,6 +93,9 @@ fn analyze_help_lists_options_enums_defaults_and_disclaimer() {
         "default: 199",
         "default: 0.05",
         "default: jsonl",
+        "circular-shift",
+        "Benjamini-Hochberg",
+        "FDR",
         "directed information",
         "not proof of causation",
     ] {
@@ -331,7 +334,7 @@ fn assert_success_snapshot(path: &Path) {
     let output = run_analyze(path, &[]);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
-    let expected = "{\"v\":1,\"window\":{\"start\":0,\"end\":6},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":0,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":null,\"q_value\":null}\n";
+    let expected = "{\"v\":1,\"window\":{\"start\":0,\"end\":6},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":199,\"seed\":0,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":1.0,\"q_value\":1.0}\n";
     assert_eq!(
         String::from_utf8(output.stdout).expect("utf8 stdout"),
         expected
