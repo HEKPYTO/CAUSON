@@ -96,7 +96,7 @@ bash benches/bench.sh --check
 
 The archive contains the `causon` binary, supporting files, and an inner `SHA256SUMS` under `causon-0.1.0-<target>/`. Checksums use `sha256sum` or `shasum`. The script does not publish or upload artifacts.
 
-`.github/workflows/release.yml` runs the script for tag `v0.1.0` or manual dispatch, builds `x86_64-unknown-linux-gnu` on `ubuntu-24.04` and `aarch64-apple-darwin` on `macos-14`, and uploads the three files as workflow artifacts. See [scripts/README.md](scripts/README.md) for prerequisites, package layout, and behavior.
+`.github/workflows/release.yml` runs the script for tag `v0.1.0` or manual dispatch, builds `x86_64-unknown-linux-gnu` on `ubuntu-24.04` and `aarch64-apple-darwin` on `macos-15`, and uploads the three files as workflow artifacts. See [scripts/README.md](scripts/README.md) for prerequisites, package layout, and behavior.
 
 ## Documentation
 

@@ -65,7 +65,7 @@ causon-<version>-<target>/
 | Runner | Target |
 | --- | --- |
 | `ubuntu-24.04` | `x86_64-unknown-linux-gnu` |
-| `macos-14` | `aarch64-apple-darwin` |
+| `macos-15` | `aarch64-apple-darwin` |
 
 The workflow triggers on `workflow_dispatch` and on pushes of tag `v0.1.0`. It sets `contents: read` permissions, installs stable Rust, adds the target, installs `cargo-sbom` `0.10.0` unless that version is already present, runs the script, and uploads `causon-0.1.0-<target>` with the archive, SBOM, and checksum file as a workflow artifact. It does not create a release.
 

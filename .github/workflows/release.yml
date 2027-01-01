@@ -21,11 +21,11 @@ jobs:
         include:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
@@ -37,7 +37,7 @@ jobs:
           cargo sbom --version | grep -q '^cargo-sbom 0\.10\.0'
       - name: Build release package
         run: ./scripts/release.sh ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: causon-0.1.0-${{ matrix.target }}
           path: |
