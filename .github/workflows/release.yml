@@ -37,7 +37,7 @@ jobs:
           cargo sbom --version | grep -q '^cargo-sbom 0\.10\.0'
       - name: Build release package
         run: ./scripts/release.sh ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: causon-0.1.0-${{ matrix.target }}
           path: |
