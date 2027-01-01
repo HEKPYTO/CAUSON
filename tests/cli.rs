@@ -80,8 +80,9 @@ fn analyze_help_lists_options_enums_defaults_and_disclaimer() {
         "Estimator to use",
         "Two comma-separated positive lag values",
         "Number of surrogate series",
-        "Significance threshold between 0 and 1",
-        "Random seed",
+        "Alpha recorded only; does not filter or flag rows",
+        "Random seed (maximum 9007199254740991)",
+        "Two comma-separated positive lag values (ksg fixed at 1,1)",
         "Output format",
         "default: discrete",
         "default: 1,1",
@@ -175,7 +176,7 @@ fn cli_overrides_map_to_config() {
         "--hop",
         "250",
         "--estimator",
-        "ksg",
+        "kernel",
         "--lags",
         "3,2",
         "--surrogates",
@@ -191,7 +192,7 @@ fn cli_overrides_map_to_config() {
     assert_eq!(config.target, "B");
     assert_eq!(config.window, Some(500));
     assert_eq!(config.hop, Some(250));
-    assert_eq!(config.estimator, Estimator::Ksg);
+    assert_eq!(config.estimator, Estimator::Kernel);
     assert_eq!(config.lags, [3, 2]);
     assert_eq!(config.surrogates, 99);
     assert_eq!(config.alpha, 0.1);
@@ -320,6 +321,22 @@ fn empty_source_or_target_exits_two() {
     assert_usage_exit(&["analyze", "input.csv", "--source", "X", "--target", ""]);
     assert_usage_exit(&["analyze", "input.csv", "--source", "   ", "--target", "Y"]);
     assert_usage_exit(&["analyze", "input.csv", "--source", "X", "--target", "   "]);
+    assert_usage_exit(&[
+        "analyze",
+        "input.csv",
+        "--source",
+        "\u{feff}",
+        "--target",
+        "Y",
+    ]);
+    assert_usage_exit(&[
+        "analyze",
+        "input.csv",
+        "--source",
+        "X",
+        "--target",
+        "\u{feff} ",
+    ]);
 }
 
 #[test]
@@ -608,4 +625,137 @@ fn continuous_estimators_run_from_cli() {
     assert_continuous_cli("ordinal", &path);
     assert_continuous_cli("kernel", &path);
     assert_continuous_cli("ksg", &path);
+}
+
+#[test]
+fn cli_streams_many_windows() {
+    let content = format!("X,Y\n{}", "0,1\n".repeat(4004));
+    let file = TempFile::new("many-windows.csv", &content);
+    let output = run_analyze(
+        file.path(),
+        &["--window", "4", "--hop", "4", "--surrogates", "1"],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    assert_eq!(stdout.lines().count(), 1001);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_input_path_is_accepted() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    struct TempPath {
+        path: std::path::PathBuf,
+    }
+
+    impl Drop for TempPath {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    let mut filename = format!("causon-{}-non-utf8-", std::process::id()).into_bytes();
+    filename.push(0xff);
+    filename.extend_from_slice(b".csv");
+    let path = std::env::temp_dir().join(OsStr::from_bytes(&filename));
+    std::fs::write(&path, "X,Y\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n").expect("write temp file");
+    let _temp = TempPath { path: path.clone() };
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_causon"))
+        .arg("analyze")
+        .arg(&path)
+        .args(["--source", "X", "--target", "Y", "--surrogates", "1"])
+        .output()
+        .expect("run causon");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    assert!(stdout.contains("\"source\":\"X\""));
+    assert!(stdout.contains("\"target\":\"Y\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_stderr_error_exits_one_without_panic() {
+    let missing = std::env::temp_dir().join(format!(
+        "causon-cli-{}-closed-stderr-missing.csv",
+        std::process::id()
+    ));
+    let missing = missing.to_string_lossy().into_owned();
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_causon"))
+        .args([
+            "analyze",
+            missing.as_str(),
+            "--source",
+            "X",
+            "--target",
+            "Y",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::from(writer))
+        .output()
+        .expect("run causon");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn stdout_broken_pipe_exits_one_with_single_error_line() {
+    let file = TempFile::new("broken-stdout.csv", "X,Y\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n");
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_causon"))
+        .arg("analyze")
+        .arg(file.path())
+        .args(["--source", "X", "--target", "Y", "--surrogates", "1"])
+        .stdout(std::process::Stdio::from(writer))
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("run causon");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("io error"), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn verbose_timing_with_closed_stderr_exits_one_without_panic() {
+    let file = TempFile::new(
+        "closed-stderr-verbose.csv",
+        "X,Y\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n",
+    );
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_causon"))
+        .arg("analyze")
+        .arg(file.path())
+        .args([
+            "--source",
+            "X",
+            "--target",
+            "Y",
+            "--window",
+            "4",
+            "--hop",
+            "4",
+            "--surrogates",
+            "1",
+            "--verbose",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::from(writer))
+        .output()
+        .expect("run causon");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
 }

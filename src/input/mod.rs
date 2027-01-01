@@ -33,6 +33,12 @@ fn io_error(path: &Path, error: IoError) -> CausonError {
     ))
 }
 
+pub const MAX_LEADING_PREFIX_BYTES: usize = 64 * 1024;
+
+pub const MAX_JSONL_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+const INPUT_BUFFER_LEN: usize = 8 * 1024;
+
 const PREFIX_CHUNK_LEN: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -146,14 +152,15 @@ impl<R: Read> Read for ReplayReader<R> {
     }
 }
 
-fn sniff_format(
+fn sniff_format<R: BufRead>(
     path: &Path,
-    reader: &mut BufReader<File>,
+    reader: &mut R,
 ) -> Result<(InputFormat, Vec<PrefixRun>), CausonError> {
     const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
     let mut prefix = PrefixBuilder::default();
     let mut bom_matched = 0usize;
     let mut bom_checked = false;
+    let mut leading_whitespace = 0usize;
     loop {
         let (consumed, found) = {
             let buffer = reader.fill_buf().map_err(|error| io_error(path, error))?;
@@ -190,6 +197,15 @@ fn sniff_format(
                     bom_checked = true;
                     continue;
                 }
+                if byte.is_ascii_whitespace() {
+                    if leading_whitespace >= MAX_LEADING_PREFIX_BYTES {
+                        return Err(CausonError::Data(format!(
+                            "{}: excessive leading whitespace",
+                            path.display()
+                        )));
+                    }
+                    leading_whitespace += 1;
+                }
                 prefix.push(byte);
                 index += 1;
                 if !byte.is_ascii_whitespace() {
@@ -225,9 +241,14 @@ struct BlankLineGuard<'a, R> {
     line_has_content: bool,
     field_start: bool,
     state: QuoteState,
+    pending_cr: bool,
+    eof: bool,
+    buffer: Vec<u8>,
+    buffer_pos: usize,
+    buffer_len: usize,
 }
 
-impl<'a, R> BlankLineGuard<'a, R> {
+impl<'a, R: Read> BlankLineGuard<'a, R> {
     fn new(path: &'a Path, inner: R) -> Self {
         Self {
             inner,
@@ -236,41 +257,58 @@ impl<'a, R> BlankLineGuard<'a, R> {
             line_has_content: false,
             field_start: true,
             state: QuoteState::Outside,
+            pending_cr: false,
+            eof: false,
+            buffer: vec![0; INPUT_BUFFER_LEN],
+            buffer_pos: 0,
+            buffer_len: 0,
         }
     }
 
-    fn check(&mut self, byte: u8) -> Result<(), IoError> {
+    fn process(&mut self, byte: u8) -> Result<Option<u8>, IoError> {
+        if self.pending_cr {
+            self.pending_cr = false;
+            if byte == b'\n' {
+                return Ok(None);
+            }
+        }
         match self.state {
-            QuoteState::InQuoted => match byte {
-                b'"' => {
-                    self.line_has_content = true;
-                    self.state = QuoteState::AfterQuote;
+            QuoteState::InQuoted => {
+                match byte {
+                    b'"' => {
+                        self.line_has_content = true;
+                        self.state = QuoteState::AfterQuote;
+                    }
+                    b'\n' => {
+                        self.line += 1;
+                        self.line_has_content = false;
+                    }
+                    _ => self.line_has_content = true,
                 }
-                b'\n' => {
-                    self.line += 1;
-                    self.line_has_content = false;
-                }
-                _ => self.line_has_content = true,
-            },
-            QuoteState::AfterQuote => match byte {
-                b'"' => {
+                return Ok(Some(byte));
+            }
+            QuoteState::AfterQuote => {
+                if byte == b'"' {
                     self.line_has_content = true;
                     self.state = QuoteState::InQuoted;
+                    return Ok(Some(byte));
                 }
-                _ => {
-                    self.state = QuoteState::Outside;
-                    self.field_start = false;
-                    return self.check_outside(byte);
-                }
-            },
-            QuoteState::Outside => return self.check_outside(byte),
+                self.state = QuoteState::Outside;
+                self.field_start = false;
+            }
+            QuoteState::Outside => {}
         }
-        Ok(())
+        self.process_outside(byte).map(Some)
     }
 
-    fn check_outside(&mut self, byte: u8) -> Result<(), IoError> {
-        match byte {
-            b'\r' => {}
+    fn process_outside(&mut self, byte: u8) -> Result<u8, IoError> {
+        let normalized = if byte == b'\r' {
+            self.pending_cr = true;
+            b'\n'
+        } else {
+            byte
+        };
+        match normalized {
             b'\n' => {
                 if !self.line_has_content {
                     return Err(IoError::new(
@@ -298,17 +336,42 @@ impl<'a, R> BlankLineGuard<'a, R> {
                 self.field_start = false;
             }
         }
-        Ok(())
+        Ok(normalized)
+    }
+
+    fn fill_buffer(&mut self) -> std::io::Result<usize> {
+        if self.eof {
+            return Ok(0);
+        }
+        let count = self.inner.read(&mut self.buffer)?;
+        if count == 0 {
+            self.eof = true;
+            return Ok(0);
+        }
+        self.buffer_pos = 0;
+        self.buffer_len = count;
+        Ok(count)
     }
 }
 
 impl<R: Read> Read for BlankLineGuard<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let count = self.inner.read(buf)?;
-        for &byte in &buf[..count] {
-            self.check(byte)?;
+        if buf.is_empty() {
+            return Ok(0);
         }
-        Ok(count)
+        let mut written = 0;
+        while written < buf.len() {
+            if self.buffer_pos == self.buffer_len && self.fill_buffer()? == 0 {
+                break;
+            }
+            let byte = self.buffer[self.buffer_pos];
+            self.buffer_pos += 1;
+            if let Some(normalized) = self.process(byte)? {
+                buf[written] = normalized;
+                written += 1;
+            }
+        }
+        Ok(written)
     }
 }
 
@@ -651,6 +714,44 @@ impl<'de> Visitor<'de> for LineVisitor<'_> {
     }
 }
 
+enum BoundedLine {
+    Eof,
+    Line,
+    TooLong,
+}
+
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    limit: usize,
+) -> std::io::Result<BoundedLine> {
+    line.clear();
+    loop {
+        let (take, ended) = {
+            let buffer = reader.fill_buf()?;
+            if buffer.is_empty() {
+                return if line.is_empty() {
+                    Ok(BoundedLine::Eof)
+                } else {
+                    Ok(BoundedLine::Line)
+                };
+            }
+            let newline = buffer.iter().position(|&byte| byte == b'\n');
+            let take = newline.map_or(buffer.len(), |index| index + 1);
+            let content_len = take - usize::from(newline.is_some());
+            if line.len().saturating_add(content_len) > limit {
+                return Ok(BoundedLine::TooLong);
+            }
+            line.extend_from_slice(&buffer[..take]);
+            (take, newline.is_some())
+        };
+        reader.consume(take);
+        if ended {
+            return Ok(BoundedLine::Line);
+        }
+    }
+}
+
 fn read_jsonl(
     path: &Path,
     mut reader: impl BufRead,
@@ -658,25 +759,30 @@ fn read_jsonl(
 ) -> Result<Table, CausonError> {
     let mut parsed_columns = empty_columns(columns);
     let mut line_number = 0usize;
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
-        line.clear();
-        let bytes = reader.read_line(&mut line).map_err(|error| {
-            let current_line = line_number + 1;
-            if error.kind() == ErrorKind::InvalidData {
-                CausonError::Data(format!(
-                    "{}: line {}: input is not valid UTF-8",
+        let status = read_bounded_line(&mut reader, &mut line, MAX_JSONL_LINE_BYTES)
+            .map_err(|error| io_error(path, error))?;
+        match status {
+            BoundedLine::Eof => break,
+            BoundedLine::TooLong => {
+                return Err(CausonError::Data(format!(
+                    "{}: line {}: line length exceeds {} bytes",
                     path.display(),
-                    current_line
-                ))
-            } else {
-                io_error(path, error)
+                    line_number + 1,
+                    MAX_JSONL_LINE_BYTES
+                )));
             }
-        })?;
-        if bytes == 0 {
-            break;
+            BoundedLine::Line => {}
         }
         line_number += 1;
+        let line = std::str::from_utf8(&line).map_err(|_| {
+            CausonError::Data(format!(
+                "{}: line {}: input is not valid UTF-8",
+                path.display(),
+                line_number
+            ))
+        })?;
         if line.trim().is_empty() {
             return Err(CausonError::Data(format!(
                 "{}: line {}: blank line",
@@ -684,7 +790,7 @@ fn read_jsonl(
                 line_number
             )));
         }
-        let mut deserializer = serde_json::Deserializer::from_str(&line);
+        let mut deserializer = serde_json::Deserializer::from_str(line);
         let mut duplicate = None;
         let parsed = LineSeed {
             duplicate: &mut duplicate,
@@ -761,5 +867,43 @@ pub fn read_table(path: &Path, columns: &[(&str, ColumnKind)]) -> Result<Table, 
     match format {
         InputFormat::Csv => read_csv(path, reader, columns),
         InputFormat::Jsonl => read_jsonl(path, BufReader::new(reader), columns),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufReader;
+
+    #[test]
+    fn sniff_rejects_oversized_whitespace_prefix_with_bounded_reads() {
+        struct CountingWhitespace {
+            served: usize,
+        }
+
+        impl Read for CountingWhitespace {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let pattern = [b' ', b'\t', 0x0c];
+                let take = buf.len();
+                for (offset, slot) in buf[..take].iter_mut().enumerate() {
+                    *slot = pattern[(self.served + offset) % pattern.len()];
+                }
+                self.served += take;
+                Ok(take)
+            }
+        }
+
+        let mut reader = BufReader::with_capacity(64, CountingWhitespace { served: 0 });
+        let error = match sniff_format(Path::new("prefix.csv"), &mut reader) {
+            Err(error) => error,
+            Ok(_) => panic!("expected data error"),
+        };
+        match error {
+            CausonError::Data(message) => {
+                assert!(message.contains("leading whitespace"), "{message}");
+            }
+            other => panic!("expected data error, got {other:?}"),
+        }
+        assert!(reader.get_ref().served <= MAX_LEADING_PREFIX_BYTES + 64);
     }
 }

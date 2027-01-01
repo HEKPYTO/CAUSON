@@ -43,7 +43,7 @@ cp completions/causon.fish "$HOME/.config/fish/completions/causon.fish"
 
 ## Coverage
 
-Completion covers the `causon` command, the `analyze` subcommand, and every `analyze` option: `--source`, `--target`, `--window`, `--hop`, `--estimator`, `--lags`, `--surrogates`, `--alpha`, `--seed`, `--format`, `--verbose`, `--help`, and `--version`. `--estimator` completes `discrete`, `ordinal`, `kernel`, and `ksg`. `--format` completes `jsonl` and `table`. Positional input completes files.
+Completion covers the `causon` command, the `analyze` and `help` subcommands, root and `analyze` help and version flags (`-h`, `--help`, `-V`, `--version`), and every other `analyze` option: `--source`, `--target`, `--window`, `--hop`, `--estimator`, `--lags`, `--surrogates`, `--alpha`, `--seed`, `--format`, and `--verbose`. After `causon help`, completion offers only `analyze`. `--estimator` completes `discrete`, `ordinal`, `kernel`, and `ksg`. `--format` completes `jsonl` and `table`. Positional input completes files.
 
 ## Related documentation
 

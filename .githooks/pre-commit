@@ -3,4 +3,4 @@ set -eu
 export PATH="$HOME/.cargo/bin:$PATH"
 export RUST_FONTCONFIG_DLOPEN=1
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings

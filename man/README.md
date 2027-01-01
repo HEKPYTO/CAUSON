@@ -32,7 +32,7 @@ man causon
 
 ## Coverage
 
-The page documents the command synopsis, options and defaults, estimator parameters, output formats, exit codes `0`, `1`, and `2`, examples, limitations, and license.
+The page documents the command synopsis and subcommands, options and defaults, short and long help and version flags, estimator parameters and minimum lengths, the stationarity assumption, deterministic output, output formats, exit codes `0`, `1`, and `2`, examples, limitations, and license.
 
 ## Related documentation
 

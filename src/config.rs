@@ -4,11 +4,13 @@ use serde::{Deserialize, Serialize};
 use crate::error::CausonError;
 
 pub const MAX_SURROGATES: usize = 1_000_000;
+pub const MAX_SEED: u64 = 9_007_199_254_740_991;
 pub(crate) const MAX_KERNEL_LAG: usize = 8;
 
-fn table_name_has_tab_or_newline(name: &str) -> bool {
-    name.bytes()
-        .any(|byte| matches!(byte, b'\t' | b'\r' | b'\n'))
+fn table_name_has_disallowed_character(name: &str) -> bool {
+    name.chars().any(|character| {
+        character.is_ascii_control() || matches!(character, '\u{0085}' | '\u{2028}' | '\u{2029}')
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -43,12 +45,20 @@ pub struct Config {
 
 impl Config {
     pub fn validate(&self) -> Result<(), CausonError> {
-        if self.source.trim().is_empty() {
+        if self
+            .source
+            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .is_empty()
+        {
             return Err(CausonError::Usage(
                 "source column must not be empty".to_string(),
             ));
         }
-        if self.target.trim().is_empty() {
+        if self
+            .target
+            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+            .is_empty()
+        {
             return Err(CausonError::Usage(
                 "target column must not be empty".to_string(),
             ));
@@ -57,6 +67,11 @@ impl Config {
             return Err(CausonError::Usage(
                 "alpha must be finite and between 0 and 1".to_string(),
             ));
+        }
+        if self.seed > MAX_SEED {
+            return Err(CausonError::Usage(format!(
+                "seed must not exceed {MAX_SEED}"
+            )));
         }
         if self.window == Some(0) {
             return Err(CausonError::Usage(
@@ -85,16 +100,21 @@ impl Config {
                 "kernel lags must be between 1 and 8".to_string(),
             ));
         }
+        if self.estimator == Estimator::Ksg && self.lags != [1, 1] {
+            return Err(CausonError::Usage(
+                "ksg lags are fixed at 1,1 in infomeasure 0.7.0".to_string(),
+            ));
+        }
         if self.format == OutputFormat::Table {
-            if table_name_has_tab_or_newline(&self.source) {
+            if table_name_has_disallowed_character(&self.source) {
                 return Err(CausonError::Usage(
-                    "source column must not contain tab, carriage return, or newline in table format"
+                    "source column must not contain control characters or line separators in table format"
                         .to_string(),
                 ));
             }
-            if table_name_has_tab_or_newline(&self.target) {
+            if table_name_has_disallowed_character(&self.target) {
                 return Err(CausonError::Usage(
-                    "target column must not contain tab, carriage return, or newline in table format"
+                    "target column must not contain control characters or line separators in table format"
                         .to_string(),
                 ));
             }

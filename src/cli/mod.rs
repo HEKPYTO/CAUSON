@@ -1,5 +1,5 @@
-use std::io::Write;
-use std::path::Path;
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
@@ -30,11 +30,11 @@ pub enum Command {
 #[derive(Debug, Clone, Args)]
 #[command(
     about = "Analyze directed information between source and target columns",
-    long_about = "Analyze directed information between source and target columns.\n\nEstimators: discrete (discrete MLE with circular-shift surrogates), ordinal (order 3, step 1, stable, with IAAFT surrogates), kernel (box kernel, bandwidth 1.0, with IAAFT surrogates), and ksg (k=3, noise 0.0, with IAAFT surrogates; infomeasure 0.7.0 ignores configured lags for ksg).\n\nRolling windows use --window with optional --hop; hop defaults to the window length and incomplete trailing windows are dropped.\n\nOutputs: jsonl (schema v1) and table (tab-separated text with header). --verbose prints per-window timing to stderr only.\n\nq-values use Benjamini-Hochberg FDR across rows.\n\nResults report directed information, not proof of causation."
+    long_about = "Analyze directed information between source and target columns.\n\nEstimators: discrete (discrete MLE with circular-shift surrogates), ordinal (order 3, step 1, stable, with IAAFT surrogates), kernel (box kernel, bandwidth 1.0, with IAAFT surrogates), and ksg (k=3, noise 0.0, lags fixed at 1,1, with IAAFT surrogates).\n\nRolling windows use --window with optional --hop; hop defaults to the window length and incomplete trailing windows are dropped.\n\nOutputs: jsonl (schema v1) and table (tab-separated text with header). --verbose prints per-window timing to stderr only.\n\nq-values use Benjamini-Hochberg FDR across rows.\n\nResults report directed information, not proof of causation."
 )]
 pub struct AnalyzeArgs {
     #[arg(value_name = "INPUT", help = "Input data file")]
-    pub input: String,
+    pub input: PathBuf,
     #[arg(long, value_name = "COL", help = "Source column name")]
     pub source: String,
     #[arg(long, value_name = "COL", help = "Target column name")]
@@ -58,7 +58,7 @@ pub struct AnalyzeArgs {
         long,
         value_name = "L,K",
         default_value = "1,1",
-        help = "Two comma-separated positive lag values"
+        help = "Two comma-separated positive lag values (ksg fixed at 1,1)"
     )]
     pub lags: String,
     #[arg(
@@ -73,10 +73,15 @@ pub struct AnalyzeArgs {
         value_name = "F",
         default_value_t = 0.05,
         allow_negative_numbers = true,
-        help = "Significance threshold between 0 and 1"
+        help = "Alpha recorded only; does not filter or flag rows"
     )]
     pub alpha: f64,
-    #[arg(long, value_name = "N", default_value_t = 0, help = "Random seed")]
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = 0,
+        help = "Random seed (maximum 9007199254740991)"
+    )]
     pub seed: u64,
     #[arg(long, value_enum, default_value = "jsonl", help = "Output format")]
     pub format: OutputFormat,
@@ -122,15 +127,13 @@ impl AnalyzeArgs {
 }
 
 fn write_report(report: &crate::Report, format: OutputFormat) -> Result<(), CausonError> {
-    let output = match format {
-        OutputFormat::Jsonl => report.to_jsonl(),
-        OutputFormat::Table => report.to_table(),
-    };
-    let mut stdout = std::io::stdout().lock();
-    stdout
-        .write_all(output.as_bytes())
-        .map_err(CausonError::Io)?;
-    stdout.flush().map_err(CausonError::Io)?;
+    let stdout = std::io::stdout();
+    let mut writer = BufWriter::new(stdout.lock());
+    match format {
+        OutputFormat::Jsonl => report.write_jsonl(&mut writer)?,
+        OutputFormat::Table => report.write_table(&mut writer)?,
+    }
+    writer.flush()?;
     Ok(())
 }
 
@@ -162,7 +165,7 @@ impl Cli {
                     (config.source.as_str(), kind),
                     (config.target.as_str(), kind),
                 ];
-                let table = read_table(Path::new(&input), &columns)?;
+                let table = read_table(&input, &columns)?;
                 let report = if verbose {
                     let (report, timings) = crate::analyze_timed(&table, &config)?;
                     write_timings(&timings)?;

@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use causon::CausonError;
 use causon::surrogate::iaaft_surrogate;
 use rustfft::FftPlanner;
@@ -24,6 +26,38 @@ fn data_message<T: std::fmt::Debug>(result: Result<T, CausonError>) -> String {
         Err(CausonError::Data(message)) => message,
         other => panic!("expected data error, got {other:?}"),
     }
+}
+
+fn rank_sequence(values: &[f64]) -> Vec<usize> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|left, right| left.total_cmp(right));
+    values
+        .iter()
+        .map(|value| {
+            sorted
+                .iter()
+                .position(|candidate| candidate.total_cmp(value) == Ordering::Equal)
+                .expect("rank")
+        })
+        .collect()
+}
+
+fn relative_spectrum_deviation(input: &[f64], output: &[f64]) -> f64 {
+    let max_abs = input
+        .iter()
+        .map(|value| value.abs())
+        .fold(0.0_f64, f64::max);
+    let original: Vec<f64> = input.iter().map(|value| value / max_abs).collect();
+    let surrogate: Vec<f64> = output.iter().map(|value| value / max_abs).collect();
+    let original_spectrum = magnitudes(&original);
+    let surrogate_spectrum = magnitudes(&surrogate);
+    let max_original = original_spectrum.iter().copied().fold(0.0_f64, f64::max);
+    let max_deviation = original_spectrum
+        .iter()
+        .zip(&surrogate_spectrum)
+        .map(|(left, right)| (left - right).abs())
+        .fold(0.0_f64, f64::max);
+    max_deviation / max_original
 }
 
 #[test]
@@ -78,6 +112,35 @@ fn frequency_magnitude_and_marginal_stay_close_to_original() {
     let input_sum = input.iter().sum::<f64>();
     let output_sum = output.iter().sum::<f64>();
     assert!((input_sum - output_sum).abs() <= 1e-12);
+}
+
+#[test]
+fn extreme_scales_preserve_ranks_multiset_and_determinism() {
+    let base = sample_series();
+    let scales = [1e-300_f64, 1e-100, 1.0, 1e100, 1e300, 1e307];
+    let mut reference_ranks: Option<Vec<usize>> = None;
+    for scale in scales {
+        let input: Vec<f64> = base.iter().map(|value| value * scale).collect();
+        let first = iaaft_surrogate(&input, 42).expect("scaled surrogate");
+        let second = iaaft_surrogate(&input, 42).expect("repeat scaled surrogate");
+        assert_eq!(first, second, "scale {scale:e}");
+        assert!(
+            first.iter().all(|value| value.is_finite()),
+            "scale {scale:e}"
+        );
+        let mut sorted_input = input.clone();
+        sorted_input.sort_by(|left, right| left.total_cmp(right));
+        let mut sorted_output = first.clone();
+        sorted_output.sort_by(|left, right| left.total_cmp(right));
+        assert_eq!(sorted_output, sorted_input, "scale {scale:e}");
+        let current_ranks = rank_sequence(&first);
+        match &reference_ranks {
+            Some(reference) => assert_eq!(current_ranks, *reference, "scale {scale:e}"),
+            None => reference_ranks = Some(current_ranks),
+        }
+        let deviation = relative_spectrum_deviation(&input, &first);
+        assert!(deviation <= 0.05, "scale {scale:e} deviation {deviation}");
+    }
 }
 
 #[test]

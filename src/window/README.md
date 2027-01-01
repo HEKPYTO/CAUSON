@@ -27,6 +27,7 @@ Rules:
 - Window iteration is overflow-safe. Bound arithmetic uses checked addition, cannot wrap, and never yields invalid bounds.
 - Direct construction with zero window, zero hop, or hop without window returns `CausonError::Data`.
 - `analyze` returns `CausonError::Data` when no complete window exists, including when the window is longer than the series.
+- `analyze` consumes `WindowIter` sequentially and retains one report row per complete window.
 - `Config::validate` maps invalid CLI configuration values, including zero window or hop and hop without window, to `CausonError::Usage` with exit code `2` before the input file is opened.
 
 ## Bounds

@@ -147,17 +147,11 @@ fn run_analysis(
             target.len()
         )));
     }
-    let bounds: Vec<WindowBounds> =
-        WindowIter::new(source.len(), config.window, config.hop)?.collect();
-    if bounds.is_empty() {
-        return Err(CausonError::Data(format!(
-            "no complete window fits series length {}",
-            source.len()
-        )));
-    }
-    let mut rows = Vec::with_capacity(bounds.len());
+    let mut rows = Vec::new();
     let mut timings = Vec::new();
-    for (window_index, window) in bounds.iter().copied().enumerate() {
+    for (window_index, window) in
+        WindowIter::new(source.len(), config.window, config.hop)?.enumerate()
+    {
         let started = timed.then(Instant::now);
         let source_window = source.slice(window.start, window.end);
         let target_window = target.slice(window.start, window.end);
@@ -193,6 +187,12 @@ fn run_analysis(
             p_value,
             q_value: 0.0,
         });
+    }
+    if rows.is_empty() {
+        return Err(CausonError::Data(format!(
+            "no complete window fits series length {}",
+            source.len()
+        )));
     }
     let p_values: Vec<f64> = rows.iter().map(|row| row.p_value).collect();
     let q_values = stats::benjamini_hochberg(&p_values)?;

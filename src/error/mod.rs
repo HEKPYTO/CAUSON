@@ -17,7 +17,24 @@ impl CausonError {
 }
 
 fn single_line(message: &str) -> String {
-    message.lines().collect::<Vec<_>>().join(" ")
+    let mut output = String::with_capacity(message.len());
+    for (index, line) in message.lines().enumerate() {
+        if index > 0 {
+            output.push(' ');
+        }
+        for character in line.chars() {
+            if matches!(character, '\u{2028}' | '\u{2029}') {
+                output.push(' ');
+            } else if character.is_control() {
+                for escaped in character.escape_debug() {
+                    output.push(escaped);
+                }
+            } else {
+                output.push(character);
+            }
+        }
+    }
+    output
 }
 
 impl fmt::Display for CausonError {

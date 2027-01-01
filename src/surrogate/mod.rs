@@ -82,20 +82,27 @@ pub fn iaaft_surrogate(values: &[f64], seed: u64) -> Result<Vec<f64>, CausonErro
     if values.iter().all(|value| *value == values[0]) {
         return Ok(values.to_vec());
     }
+    let max_abs = values
+        .iter()
+        .map(|value| value.abs())
+        .fold(0.0_f64, f64::max);
+    let normalized: Vec<f64> = values.iter().map(|value| value / max_abs).collect();
     let mut planner = FftPlanner::<f64>::new();
     let forward = planner.plan_fft_forward(len);
     let inverse = planner.plan_fft_inverse(len);
-    let mut original_buffer: Vec<Complex<f64>> = values
+    let mut original_buffer: Vec<Complex<f64>> = normalized
         .iter()
         .map(|value| Complex::new(*value, 0.0))
         .collect();
     forward.process(&mut original_buffer);
     let original_amplitude: Vec<f64> = original_buffer.iter().map(|value| value.norm()).collect();
     let max_amplitude = original_amplitude.iter().copied().fold(0.0_f64, f64::max);
-    let tolerance = 1e-8 * max_amplitude.max(1.0);
+    let tolerance = 1e-8 * max_amplitude;
     let mut sorted = values.to_vec();
     sorted.sort_by(|left, right| left.total_cmp(right));
-    let mut shuffled = values.to_vec();
+    let mut sorted_normalized = normalized.clone();
+    sorted_normalized.sort_by(|left, right| left.total_cmp(right));
+    let mut shuffled = normalized;
     let mut rng = StdRng::seed_from_u64(seed);
     shuffled.shuffle(&mut rng);
     let mut spectrum: Vec<Complex<f64>> = shuffled
@@ -105,6 +112,7 @@ pub fn iaaft_surrogate(values: &[f64], seed: u64) -> Result<Vec<f64>, CausonErro
     forward.process(&mut spectrum);
     let mut inverse_buffer: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); len];
     let mut mapped: Vec<f64> = vec![0.0; len];
+    let mut output: Vec<f64> = vec![0.0; len];
     let mut keyed: Vec<(f64, usize)> = Vec::with_capacity(len);
     for _ in 0..100 {
         for (index, slot) in inverse_buffer.iter_mut().enumerate() {
@@ -125,7 +133,8 @@ pub fn iaaft_surrogate(values: &[f64], seed: u64) -> Result<Vec<f64>, CausonErro
         }
         keyed.sort_unstable_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
         for (rank, &(_, index)) in keyed.iter().enumerate() {
-            mapped[index] = sorted[rank];
+            mapped[index] = sorted_normalized[rank];
+            output[index] = sorted[rank];
         }
         for (value, slot) in mapped.iter().zip(spectrum.iter_mut()) {
             *slot = Complex::new(*value, 0.0);
@@ -140,7 +149,7 @@ pub fn iaaft_surrogate(values: &[f64], seed: u64) -> Result<Vec<f64>, CausonErro
             break;
         }
     }
-    Ok(mapped)
+    Ok(output)
 }
 
 #[cfg(test)]

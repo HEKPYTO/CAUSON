@@ -1,8 +1,9 @@
-use std::fmt::Write as _;
+use std::io::Write;
 
 use serde::Serialize;
 
 use crate::config::Estimator;
+use crate::error::CausonError;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -44,26 +45,24 @@ fn estimator_label(estimator: Estimator) -> &'static str {
 }
 
 impl Report {
-    pub fn to_jsonl(&self) -> String {
-        let mut output = String::new();
+    pub fn write_jsonl<W: Write>(&self, writer: &mut W) -> Result<(), CausonError> {
         for row in &self.rows {
-            let line = serde_json::to_string(row).expect("serializing window result cannot fail");
-            output.push_str(&line);
-            output.push('\n');
+            serde_json::to_writer(&mut *writer, row).map_err(std::io::Error::from)?;
+            writer.write_all(b"\n")?;
         }
-        output
+        Ok(())
     }
 
-    pub fn to_table(&self) -> String {
+    pub fn write_table<W: Write>(&self, writer: &mut W) -> Result<(), CausonError> {
         if self.rows.is_empty() {
-            return String::new();
+            return Ok(());
         }
-        let mut output = String::from(
-            "window_start\twindow_end\tsource\ttarget\tmeasure\testimator\tlags\tsurrogates\tseed\talpha\testimate\tp_value\tq_value\n",
-        );
+        writer.write_all(
+            b"window_start\twindow_end\tsource\ttarget\tmeasure\testimator\tlags\tsurrogates\tseed\talpha\testimate\tp_value\tq_value\n",
+        )?;
         for row in &self.rows {
             writeln!(
-                output,
+                writer,
                 "{}\t{}\t{}\t{}\t{}\t{}\t{},{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 row.window.start,
                 row.window.end,
@@ -79,9 +78,22 @@ impl Report {
                 row.estimate,
                 row.p_value,
                 row.q_value
-            )
-            .expect("writing to a String cannot fail");
+            )?;
         }
-        output
+        Ok(())
+    }
+
+    pub fn to_jsonl(&self) -> String {
+        let mut output = Vec::new();
+        self.write_jsonl(&mut output)
+            .expect("writing to a Vec cannot fail");
+        String::from_utf8(output).expect("JSONL output is valid UTF-8")
+    }
+
+    pub fn to_table(&self) -> String {
+        let mut output = Vec::new();
+        self.write_table(&mut output)
+            .expect("writing to a Vec cannot fail");
+        String::from_utf8(output).expect("table output is valid UTF-8")
     }
 }

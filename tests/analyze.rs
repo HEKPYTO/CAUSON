@@ -1,5 +1,6 @@
 mod common;
 
+use causon::config::MAX_SEED;
 use causon::input::{Column, ColumnKind, Table, read_table};
 use causon::{CausonError, Config, Estimator, MAX_SURROGATES, OutputFormat, WindowBounds, analyze};
 use common::TempFile;
@@ -170,6 +171,33 @@ fn config_validation_is_a_usage_error_before_table_checks() {
     assert_config_usage(|config| config.target = " ".to_string(), "target");
 }
 #[test]
+fn table_format_rejects_control_characters_and_line_separators() {
+    let mut bad_characters: Vec<char> = (0u8..=0x1f).map(char::from).collect();
+    bad_characters.push('\u{007f}');
+    bad_characters.extend(['\u{0085}', '\u{2028}', '\u{2029}']);
+    for bad in bad_characters {
+        let mut config = base_config();
+        config.format = OutputFormat::Table;
+        config.source = format!("A{bad}B");
+        let message = expect_usage(config.validate());
+        assert!(message.contains("source"), "{message:?}");
+        assert!(message.contains("table"), "{message:?}");
+        config.source = "X".to_string();
+        config.target = format!("A{bad}B");
+        let message = expect_usage(config.validate());
+        assert!(message.contains("target"), "{message:?}");
+        assert!(message.contains("table"), "{message:?}");
+    }
+    let mut config = base_config();
+    config.format = OutputFormat::Table;
+    config.source = "A\u{00a0}B".to_string();
+    config.target = "Y".to_string();
+    config
+        .validate()
+        .expect("non-control unicode label accepted");
+}
+
+#[test]
 fn kernel_lags_are_limited_to_supported_range() {
     let mut config = base_config();
     config.estimator = Estimator::Kernel;
@@ -197,6 +225,19 @@ fn surrogate_limit_boundary_is_enforced() {
     let message = expect_usage(config.validate());
     assert!(message.contains("surrogates"), "{message}");
     assert!(message.contains("1000000"), "{message}");
+}
+
+#[test]
+fn seed_limit_boundary_is_enforced() {
+    let mut config = base_config();
+    config.seed = MAX_SEED;
+    config.validate().expect("maximum seed accepted");
+    for seed in [MAX_SEED + 1, u64::MAX] {
+        config.seed = seed;
+        let message = expect_usage(config.validate());
+        assert!(message.contains("seed"), "{message}");
+        assert!(message.contains("9007199254740991"), "{message}");
+    }
 }
 
 #[test]

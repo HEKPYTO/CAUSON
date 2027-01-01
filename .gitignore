@@ -2,6 +2,8 @@
 !/.gitignore
 !/Cargo.toml
 !/Cargo.lock
+!/.cargo/
+!/.cargo/config.toml
 !/LICENSE
 !/README.md
 !/deny.toml

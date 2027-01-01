@@ -1,5 +1,6 @@
 mod common;
 
+use causon::input::{MAX_JSONL_LINE_BYTES, MAX_LEADING_PREFIX_BYTES};
 use causon::{CausonError, Column, ColumnKind, Table, read_table};
 use common::TempFile;
 
@@ -181,8 +182,51 @@ fn csv_rejects_leading_crlf_blank_line() {
 fn csv_rejects_large_leading_newline_runs() {
     let lines = format!("{}X\n1\n", "\n".repeat(65_536));
     assert_csv_blank_rejected("large-leading-newlines.csv", &lines, "line 1");
-    let crlf = format!("{}X\n1\n", "\r\n".repeat(65_536));
+    let crlf = format!("{}X\n1\n", "\r\n".repeat(32_768));
     assert_csv_blank_rejected("large-leading-crlf.csv", &crlf, "line 1");
+}
+
+#[test]
+fn csv_rejects_excessive_leading_whitespace_prefix() {
+    let mut prefix = " \t\u{0c}".repeat(MAX_LEADING_PREFIX_BYTES / 3 + 1);
+    prefix.truncate(MAX_LEADING_PREFIX_BYTES + 1);
+    let content = format!("{prefix}X\n1\n");
+    let file = TempFile::new("oversized-prefix.csv", &content);
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(
+        message.contains(&file.path().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("leading whitespace"), "{message}");
+}
+
+#[test]
+fn csv_reports_crlf_and_cr_value_error_lines() {
+    let crlf = TempFile::new("crlf-value.csv", "X,Y\r\n0,0\r\nZZ,1\r\n");
+    let message = expect_data(read_table(crlf.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(message.contains("line 3"), "{message}");
+
+    let cr = TempFile::new("cr-value.csv", "X,Y\r0,0\rZZ,1\r");
+    let message = expect_data(read_table(cr.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(message.contains("line 3"), "{message}");
+}
+
+#[test]
+fn csv_reports_crlf_and_cr_short_row_lines() {
+    let crlf = TempFile::new("crlf-short.csv", "X,Y\r\n1,2\r\n3\r\n");
+    let message = expect_data(read_table(crlf.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(message.contains("line 3"), "{message}");
+
+    let cr = TempFile::new("cr-short.csv", "X,Y\r1,2\r3\r");
+    let message = expect_data(read_table(cr.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(message.contains("line 3"), "{message}");
+}
+
+#[test]
+fn csv_preserves_crlf_inside_quoted_field() {
+    let file = TempFile::new("quoted-crlf.csv", "\"A\r\nB\",X\r\n1,2\r\n");
+    let table = read_table(file.path(), &[("A\r\nB", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("A\r\nB"), Some(&Column::Discrete(vec![1])));
 }
 
 #[test]
@@ -506,6 +550,43 @@ fn jsonl_rejects_large_leading_newline_run() {
     assert!(message.contains("blank"), "{message}");
 }
 
+#[test]
+fn jsonl_rejects_oversized_line() {
+    let mut content = String::with_capacity(MAX_JSONL_LINE_BYTES + 8);
+    content.push('{');
+    content.push_str(&" ".repeat(MAX_JSONL_LINE_BYTES));
+    content.push('}');
+    let file = TempFile::new("oversized-line.jsonl", &content);
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(message.contains("line 1"), "{message}");
+    assert!(message.contains("line length"), "{message}");
+}
+
+#[test]
+fn error_display_escapes_terminal_control_characters() {
+    let message = "bad\u{1b}[31m.csv: line 2: column 'A\rB': invalid discrete value '\u{1b}[31mZZ\0\u{2028}\u{2029}\u{85}'";
+    let text = CausonError::Data(message.to_string()).to_string();
+    assert!(text.starts_with("data error: "), "{text}");
+    assert!(!text.chars().any(char::is_control), "{text}");
+    assert!(!text.contains('\u{2028}'), "{text}");
+    assert!(!text.contains('\u{2029}'), "{text}");
+    assert!(!text.contains('\n'), "{text}");
+    assert!(!text.contains('\r'), "{text}");
+    assert!(text.contains("bad\\u{1b}[31m.csv"), "{text}");
+    assert!(text.contains("'A\\rB'"), "{text}");
+    assert!(text.contains("\\u{1b}[31mZZ"), "{text}");
+    assert!(text.contains("\\0"), "{text}");
+    assert!(text.contains("\\u{85}"), "{text}");
+}
+
+#[test]
+fn csv_error_display_escapes_control_characters() {
+    let file = TempFile::new("control-value.csv", "X\n\u{1b}[31mZZ\n");
+    let error = read_table(file.path(), &[("X", ColumnKind::Discrete)]).expect_err("invalid value");
+    let text = error.to_string();
+    assert!(!text.chars().any(char::is_control), "{text}");
+    assert!(text.contains("\\u{1b}[31mZZ"), "{text}");
+}
 #[test]
 fn jsonl_rejects_malformed_json_with_path_line_and_column_context() {
     let file = TempFile::new("jsonl-malformed.jsonl", "{\"X\":1}\n{\"X\":\n");

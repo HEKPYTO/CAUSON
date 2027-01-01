@@ -15,7 +15,7 @@ Seeded null generators for discrete and continuous analysis. Implemented in [`mo
 
 ## Seeding in analysis
 
-`analyze` assigns each window a zero-based index in emission order. The window base seed is `seed + window_index * 0x9E3779B97F4A7C15` using wrapping `u64` arithmetic. The first window therefore uses the configured `seed` unchanged. Report rows record the configured `seed`, not the per-window base seed.
+`analyze` assigns each window a zero-based index in emission order. The window base seed is `seed + window_index * 0x9E3779B97F4A7C15` using wrapping `u64` arithmetic. The first window therefore uses the configured `seed` unchanged. `Config::validate` limits the configured seed to `0` through `9,007,199,254,740,991` (2^53 - 1, `MAX_SEED`), while per-window base seed arithmetic remains wrapping `u64`. Report rows record the configured `seed`, not the per-window base seed.
 
 - `discrete`: consumes lazy shift offsets internally with the same `StdRng` draw sequence as `circular_shift_indices(window_len, surrogates, base_seed)` and uses them in offset order.
 - `ordinal`, `kernel`, and `ksg`: surrogate index `i` uses seed `splitmix64(base_seed ^ ((i + 1) * 0xBF58476D1CE4E5B9))` with wrapping arithmetic, passed to `iaaft_surrogate`. All three estimators use the same IAAFT null generator.

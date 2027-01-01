@@ -56,7 +56,7 @@ Null calibration runs 100 independent trials per estimator at alpha `0.05` with 
 | `kernel` | 100 | 0.05 | 2 | <= 9 |
 | `ksg` | 100 | 0.05 | 1 | <= 9 |
 
-Run the calibration check from the repository root (about 29 s):
+Run the calibration check from the repository root (tens of seconds depending on hardware):
 
 ```bash
 cargo test --locked --test calibration -- --nocapture

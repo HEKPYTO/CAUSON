@@ -4,10 +4,13 @@ _causon() {
   local -a commands
   commands=(
     'analyze:Analyze directed information between source and target columns'
+    'help:Show help for causon or analyze'
   )
 
   _arguments -C \
+    '-h[Show help]' \
     '--help[Show help]' \
+    '-V[Show version]' \
     '--version[Show version]' \
     '1:command:->command' \
     '*::arg:->args'
@@ -17,7 +20,11 @@ _causon() {
       _describe 'command' commands
       ;;
     args)
-      case "$words[1]" in
+      local subcommand="${words[2]:-}"
+      if [[ "${words[1]:-}" == "analyze" || "${words[1]:-}" == "help" ]]; then
+        subcommand="${words[1]}"
+      fi
+      case "$subcommand" in
         analyze)
           _arguments \
             '--source[Source column name]:column:' \
@@ -25,15 +32,20 @@ _causon() {
             '--window[Rolling window length in samples]:samples:' \
             '--hop[Step size between windows]:samples:' \
             '--estimator[Estimator to use]:estimator:(discrete ordinal kernel ksg)' \
-            '--lags[Two comma-separated positive lag values]:lags:' \
+            '--lags[Two comma-separated positive lag values (ksg fixed at 1,1)]:lags:' \
             '--surrogates[Number of surrogate series]:count:' \
-            '--alpha[Significance threshold between 0 and 1]:alpha:' \
-            '--seed[Random seed]:seed:' \
+            '--alpha[Recorded in each output row only, validated strictly between 0 and 1, and does not filter or flag rows]:alpha:' \
+            '--seed[Random seed (maximum 9007199254740991)]:seed:' \
             '--format[Output format]:format:(jsonl table)' \
             '--verbose[Print per-window timing to stderr]' \
+            '-h[Show help]' \
             '--help[Show help]' \
+            '-V[Show version]' \
             '--version[Show version]' \
             '1:input file:_files'
+          ;;
+        help)
+          _arguments '1:command:(analyze)'
           ;;
       esac
       ;;

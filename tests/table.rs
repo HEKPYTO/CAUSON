@@ -145,6 +145,76 @@ fn table_format_rejects_control_characters_in_column_names() {
 }
 
 #[test]
+fn write_table_matches_to_table() {
+    for report in [
+        Report { rows: Vec::new() },
+        Report {
+            rows: vec![row(
+                (0, 8),
+                Estimator::Discrete,
+                [2, 3],
+                199,
+                7,
+                0.05,
+                (0.2772588722239781, 1.0, 1.0),
+            )],
+        },
+        Report {
+            rows: vec![
+                row(
+                    (0, 4),
+                    Estimator::Ordinal,
+                    [1, 1],
+                    19,
+                    0,
+                    0.1,
+                    (0.5, 0.2, 0.4),
+                ),
+                row(
+                    (4, 8),
+                    Estimator::Kernel,
+                    [3, 2],
+                    9,
+                    11,
+                    0.05,
+                    (1.25, 0.05, 0.15),
+                ),
+            ],
+        },
+    ] {
+        let mut output = Vec::new();
+        report.write_table(&mut output).expect("write table");
+        assert_eq!(output, report.to_table().into_bytes());
+    }
+}
+
+#[test]
+fn write_table_handles_many_windows() {
+    let count = 10_000;
+    let rows = (0..count)
+        .map(|index| {
+            row(
+                (index, index + 1),
+                Estimator::Discrete,
+                [1, 1],
+                199,
+                7,
+                0.05,
+                (0.0, 1.0, 1.0),
+            )
+        })
+        .collect();
+    let report = Report { rows };
+    let mut output = Vec::new();
+    report.write_table(&mut output).expect("write table");
+    assert_eq!(output, report.to_table().into_bytes());
+    assert_eq!(
+        output.iter().filter(|&&byte| byte == b'\n').count(),
+        count + 1
+    );
+}
+
+#[test]
 fn jsonl_format_allows_control_characters_in_column_names() {
     for bad in ['\t', '\r', '\n'] {
         for (source, target) in [
