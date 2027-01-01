@@ -2,8 +2,7 @@
 
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![version](https://img.shields.io/badge/version-0.1.0-green)
-![rust](https://img.shields.io/badge/rust-stable%2C%20edition%202024-orange)
-![cpu](https://img.shields.io/badge/runtime-CPU%20only-black)
+![rust](https://img.shields.io/badge/rust-1.92%2B-orange)
 
 Causon is a CPU-only Rust CLI and library for directed information analysis of stationary multi-column series. It estimates transfer entropy from a source column to a target column with discrete, ordinal, kernel, or KSG estimators, evaluates full-series or rolling windows, and reports each estimate with a seeded surrogate p-value and Benjamini-Hochberg q-value. Directed information is evidence, not proof of causation.
 
@@ -18,7 +17,7 @@ Causon is a CPU-only Rust CLI and library for directed information analysis of s
 
 ## Quick start
 
-Prerequisites: stable Rust with edition 2024 support. No GPU is required. The benchmark check needs GNU time and `taskset`. `cargo deny check` needs `cargo-deny`. Packaging needs `cargo-sbom`.
+Prerequisites: Rust 1.92 or newer with edition 2024 support. The benchmark check needs GNU time and `taskset`. `cargo deny check` needs `cargo-deny`. Packaging needs `cargo-sbom`.
 
 Run from the repository root:
 
