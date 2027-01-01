@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:causon:schema:v1",
+  "title": "Causon v1 window result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "window",
+    "source",
+    "target",
+    "measure",
+    "estimator",
+    "lags",
+    "surrogates",
+    "seed",
+    "alpha",
+    "estimate",
+    "p_value",
+    "q_value"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "measure": {
+      "const": "transfer_entropy"
+    },
+    "estimator": {
+      "type": "string",
+      "enum": [
+        "discrete",
+        "ordinal",
+        "kernel",
+        "ksg"
+      ]
+    },
+    "lags": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "integer",
+          "minimum": 1
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "surrogates": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "alpha": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "estimate": {
+      "type": "number"
+    },
+    "p_value": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "q_value": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    }
+  }
+}

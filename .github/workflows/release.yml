@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v0.1.0"
+
+permissions:
+  contents: read
+
+env:
+  RUST_FONTCONFIG_DLOPEN: "1"
+
+jobs:
+  package:
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-14
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Install cargo-sbom
+        run: |
+          if ! cargo sbom --version 2>/dev/null | grep -q '^cargo-sbom 0\.10\.0'; then
+            cargo install cargo-sbom --version 0.10.0 --locked --force
+          fi
+          cargo sbom --version | grep -q '^cargo-sbom 0\.10\.0'
+      - name: Build release package
+        run: ./scripts/release.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: causon-0.1.0-${{ matrix.target }}
+          path: |
+            dist/causon-0.1.0-${{ matrix.target }}.tar.gz
+            dist/causon-0.1.0-${{ matrix.target }}.spdx.json
+            dist/causon-0.1.0-${{ matrix.target }}.SHA256SUMS

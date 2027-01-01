@@ -1,27 +1,37 @@
-# Causon Surrogate
+# surrogate
 
-Seeded null generators for discrete and continuous analysis. `circular_shift_indices` and `circular_shift` implement the discrete circular-shift null. `block_shuffle` is an additional seeded library null generator. `iaaft_surrogate` implements the continuous IAAFT null used by the ordinal, kernel, and KSG estimators.
+Seeded null generators for discrete and continuous analysis. Implemented in [`mod.rs`](mod.rs).
 
-## Discrete Circular Shift
+## Null generators
+
+| Function | Used by | Role |
+| --- | --- | --- |
+| `circular_shift_indices(len, count, seed)` | `analyze` with `discrete` | Draws seeded nonzero offsets in `1..len` |
+| `circular_shift(values, shift)` | `analyze` with `discrete` | Left-rotates `i32` values by `shift % len` |
+| `block_shuffle(values, block_len, seed)` | Library use only | Shuffles contiguous blocks with `StdRng` seeded by `seed` |
+| `iaaft_surrogate(values, seed)` | `analyze` with `ordinal`, `kernel`, `ksg` | Generates a deterministic finite IAAFT surrogate preserving the sample multiset |
+
+`block_shuffle` is available in the public library and is not the default `analyze` null for any estimator.
+
+## Seeding in analysis
+
+`analyze` assigns each window a zero-based index in emission order. The window base seed is `seed + window_index * 0x9E3779B97F4A7C15` using wrapping `u64` arithmetic. The first window therefore uses the configured `seed` unchanged. Report rows record the configured `seed`, not the per-window base seed.
+
+- `discrete`: calls `circular_shift_indices(window_len, surrogates, base_seed)` and uses the returned offsets in order.
+- `ordinal`, `kernel`, and `ksg`: surrogate index `i` uses seed `splitmix64(base_seed ^ ((i + 1) * 0xBF58476D1CE4E5B9))` with wrapping arithmetic, passed to `iaaft_surrogate`. All three estimators use the same IAAFT null generator.
+
+## Discrete circular shift
 
 `circular_shift_indices(len: usize, count: usize, seed: u64) -> Result<Vec<usize>, CausonError>`
 
-- Returns `count` nonzero offsets drawn uniformly from `1..len`.
-- Random offsets use `StdRng` seeded with `seed`; the same `len`, `count`, and `seed` produce the same offsets, and a different seed can change the offsets when `count > 0` and `len > 2` (`len` 2 forces offset 1 for every seed).
-- Returns `CausonError::Data` when `len < 2`.
-- Returns an empty vector when `count == 0`.
-- Every returned offset is nonzero and less than `len`.
-
-Default discrete `analyze` calls this function with the configured surrogate count and seed per window. It rotates the source relative to the fixed target, one surrogate series at a time, with none stored together.
-
-### Rotation
+- Rejects `len < 2` with `CausonError::Data` before checking `count`. With `len >= 2` and `count == 0`, returns an empty vector.
+- Returns `count` offsets drawn uniformly from `1..len` using `StdRng` seeded with `seed`. Every offset is nonzero and less than `len`.
+- Same `len`, `count`, and `seed` produce the same offsets. A different seed can change the offsets when `count > 0` and `len > 2`. With `len == 2`, the only possible offset is `1` for every seed.
 
 `circular_shift(values: &[i32], shift: usize) -> Vec<i32>`
 
-- Returns a left rotation of `values` by `shift % values.len()`.
-- An empty input returns an empty vector.
-- Shift values are reduced modulo the length.
-- No error is returned.
+- Returns a left rotation by `shift % values.len()`.
+- An empty input returns an empty vector. No error is returned.
 
 Examples:
 
@@ -31,31 +41,33 @@ Examples:
 | `circular_shift(&[1, 2, 3, 4], 4)` | `[1, 2, 3, 4]` |
 | `circular_shift(&[], 3)` | `[]` |
 
-## Continuous IAAFT Surrogate
+Default discrete `analyze` calls `circular_shift_indices` with the window length, configured surrogate count, and window base seed. It rotates the source relative to the fixed target, computes one surrogate estimate at a time, and counts estimates greater than or equal to the observed estimate. No surrogate series are stored together.
+
+## Continuous IAAFT surrogate
 
 `iaaft_surrogate(values: &[f64], seed: u64) -> Result<Vec<f64>, CausonError>`
 
-- Generates a deterministic IAAFT (iterative amplitude adjusted Fourier transform) surrogate of the source series for the `ordinal`, `kernel`, and `ksg` estimators.
+- Generates a deterministic IAAFT (iterative amplitude adjusted Fourier transform) surrogate for the `ordinal`, `kernel`, and `ksg` estimators.
 - Preserves the exact sample multiset of the input values.
-- Approximates the original FFT amplitude spectrum.
-- Runs at most 100 iterations.
-- Uses deterministic seeded shuffling derived from `seed`, with continuous seed mixing through splitmix64.
-- Produces finite values; failed generation or a non-finite value returns `CausonError::Data`.
-- Same input and seed produce the same surrogate; changing the seed changes the surrogate for non-constant series; constant series produce identical surrogates for any seed.
+- Approximates the original FFT amplitude spectrum. In each iteration, spectrum bins are rescaled to the original amplitude, keeping the existing complex angle where the magnitude is nonzero. Inverse FFT yields real values, rank-mapping assigns the sorted input values, and forward FFT recomputes the spectrum.
+- Runs at most 100 iterations. The loop stops when the largest amplitude deviation is at most `1e-8 * max(max_original_amplitude, 1.0)`.
+- Initializes the ordering with a deterministic shuffle using `StdRng` seeded by `seed`. Different seeds can change the surrogate for non-constant series. Constant series, including all-zero and single-element series, return a copy unchanged for every seed.
+- Empty input or any non-finite input value returns `CausonError::Data`. Output values are finite.
+- Same input and seed produce the same output.
 
-Continuous analysis computes IAAFT surrogates of the source for each window and rejects a non-finite surrogate estimate with `CausonError::Data`.
+Continuous analysis computes one IAAFT surrogate of the source for each surrogate index, estimates it against the fixed target, and rejects a non-finite surrogate estimate with `CausonError::Data`.
 
-## Block Shuffle
+## Block shuffle
 
 `block_shuffle(values: &[i32], block_len: usize, seed: u64) -> Result<Vec<i32>, CausonError>`
 
 - Splits `values` into contiguous blocks of `block_len` elements, including a final partial block when the length is not divisible by `block_len`.
 - Shuffles the blocks with `StdRng` seeded with `seed`.
-- Returns `CausonError::Data` when `block_len == 0`.
-- Returns an empty vector for empty input.
+- Returns `CausonError::Data` when `block_len == 0`, before checking for empty input.
+- Returns an empty vector for empty input when `block_len > 0`.
 - Repeated calls with the same input, `block_len`, and `seed` return the same result.
-
-This generator is available in the library and is not the default `analyze` null.
+- A block length that covers the whole series leaves the series unchanged because there is one block.
+- This generator is not used by `analyze`.
 
 ## Errors
 
@@ -63,7 +75,9 @@ This generator is available in the library and is not the default `analyze` null
 | --- | --- | --- | --- |
 | `circular_shift_indices` | `len < 2` | `Data` | `1` |
 | `block_shuffle` | `block_len == 0` | `Data` | `1` |
-| `iaaft_surrogate` | Failed generation or non-finite value | `Data` | `1` |
+| `iaaft_surrogate` | Empty input or non-finite input value | `Data` | `1` |
+
+`circular_shift` returns no error.
 
 ## Example
 
@@ -84,13 +98,11 @@ let surrogate = iaaft_surrogate(&[0.5, 1.25, 0.75, 2.0], 7).expect("valid input"
 assert_eq!(surrogate.len(), 4);
 ```
 
-## Related Documentation
+## Related documentation
 
 - [Project README](../../README.md)
-- [Library source overview](../README.md)
-- [CLI reference](../cli/README.md)
+- [Source overview](../README.md)
 - [Error reference](../error/README.md)
 - [Estimate reference](../estimate/README.md)
-- [Window reference](../window/README.md)
 - [Stats reference](../stats/README.md)
-- [Report reference](../report/README.md)
+- [CLI reference](../cli/README.md)

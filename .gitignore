@@ -9,6 +9,7 @@
 !/.github/dependabot.yml
 !/.github/workflows/
 !/.github/workflows/ci.yml
+!/.github/workflows/release.yml
 !/.githooks/
 !/.githooks/pre-commit
 !/src/
@@ -44,6 +45,7 @@
 !/tests/common/
 !/tests/common/mod.rs
 !/tests/analyze.rs
+!/tests/packaging.rs
 !/tests/calibration.rs
 !/tests/cli.rs
 !/tests/direction.rs
@@ -61,3 +63,17 @@
 !/benches/README.md
 !/benches/bench.sh
 !/benches/baseline.json
+!/completions/
+!/completions/README.md
+!/completions/causon.bash
+!/completions/_causon
+!/completions/causon.fish
+!/man/
+!/man/README.md
+!/man/causon.1
+!/schema/
+!/schema/README.md
+!/schema/causon-v1.schema.json
+!/scripts/
+!/scripts/README.md
+!/scripts/release.sh

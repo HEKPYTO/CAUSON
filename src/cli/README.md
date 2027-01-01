@@ -1,6 +1,8 @@
-# Causon CLI
+# cli
 
-## Command Surface
+Command-line parser and runner for `causon analyze`. Implemented in [`mod.rs`](mod.rs).
+
+## Command surface
 
 ```text
 causon analyze <INPUT> --source COL --target COL [--window N] [--hop N] [--estimator discrete|ordinal|kernel|ksg] [--lags L,K] [--surrogates N] [--alpha 0.05] [--seed N] [--format jsonl|table] [--verbose]
@@ -12,58 +14,80 @@ Analysis assumes stationary series. Results report directed information, not pro
 
 | Option | Value | Default | Behavior |
 | --- | --- | --- | --- |
-| `<INPUT>` | Path | Required | Input data file in CSV or JSONL format |
-| `--source COL` | Non-empty string | Required | Source column name; matches headers or keys exactly |
-| `--target COL` | Non-empty string | Required | Target column name; matches headers or keys exactly |
-| `--window N` | Positive integer | Unset (full series) | Rolling window length in observations; bounds are half-open `[start, end)`; a window longer than the series is a data error (exit `1`) |
-| `--hop N` | Positive integer | Unset; equals `--window` when `--window` is set | Step between window starts; requires `--window`; trailing incomplete windows are dropped |
-| `--estimator` | `discrete`, `ordinal`, `kernel`, `ksg` | `discrete` | Transfer entropy estimator; all four values run |
-| `--lags L,K` | Exactly two positive integers | `1,1` | Source and target history lags recorded in every row; `discrete`, `ordinal`, and `kernel` use the configured history lags; KSG ignores lags, history, and step |
-| `--surrogates N` | Positive integer | `199` | Number of surrogate series computed per window; zero is a usage error |
-| `--alpha` | Finite float in `(0, 1)` | `0.05` | Significance threshold recorded in output |
-| `--seed N` | Unsigned 64-bit integer | `0` | Seeds surrogate generation; changing it changes surrogate series for non-constant series; constant series have identical surrogates for any seed |
-| `--format` | `jsonl`, `table` | `jsonl` | Output format; JSONL schema `v:1` or deterministic TSV |
-| `--verbose` | Flag | Off | Prints per-window timing lines of the form `window 0..4: ...s` to stderr only; stdout is byte-identical to non-verbose output; non-verbose runs have empty stderr and no wall-clock values |
-| `--help` | Flag | Not applicable | Prints usage, options, defaults, all four estimators, both formats, circular-shift and IAAFT surrogates, Benjamini-Hochberg FDR, and the directed-information disclaimer, and exits `0` |
-| `--version` | Flag | Not applicable | Prints version and exits `0` |
+| `<INPUT>` | Path | Required | Input data file in CSV or JSONL format. |
+| `--source COL` | Non-empty string | Required | Source column name, matched exactly against CSV headers or JSONL keys. |
+| `--target COL` | Non-empty string | Required | Target column name, matched exactly against CSV headers or JSONL keys. |
+| `--window N` | Positive integer | Unset (full series) | Rolling window length in observations. Bounds are half-open `[start, end)`. A window longer than the series is a data error with exit code `1`. |
+| `--hop N` | Positive integer | Unset, equals `--window` when `--window` is set | Step between window starts. Requires `--window`. Trailing incomplete windows are dropped. |
+| `--estimator` | `discrete`, `ordinal`, `kernel`, `ksg` | `discrete` | Transfer entropy estimator. All four values are supported. |
+| `--lags L,K` | Exactly two positive integers | `1,1` | Source and target history lags recorded in every row. `discrete`, `ordinal`, and `kernel` apply configured lags. `ksg` ignores configured lags, history, and step. |
+| `--surrogates N` | Positive integer | `199` | Number of surrogate series computed per window. Zero is a usage error. |
+| `--alpha` | Finite float in `(0, 1)` | `0.05` | Significance threshold recorded in output. |
+| `--seed N` | Unsigned 64-bit integer | `0` | Seeds surrogate generation. Each window derives a base seed from this value and the window index. Changing the seed can change surrogates for non-constant series. Constant series have identical surrogates for any seed. |
+| `--format` | `jsonl`, `table` | `jsonl` | Output format: JSONL schema `v:1` or deterministic TSV. |
+| `--verbose` | Flag | Off | Prints per-window timing lines of the form `window 0..4: ...s` to stderr only. Stdout is byte-identical to non-verbose output. Non-verbose runs have empty stderr and no wall-clock values. |
+| `--help` | Flag | Not applicable | Prints usage, options, defaults, all four estimator values, both output formats, circular-shift and IAAFT surrogate details, Benjamini-Hochberg FDR details, the causation note, and exits `0`. |
+| `--version` | Flag | Not applicable | Prints the version and exits `0`. |
 
 ## Behavior
 
-- `causon analyze` parses arguments into `Config`, calls `Config::validate`, and opens the input file only after validation passes.
-- `--help` exits `0`. Help text lists every option and default, including `--verbose`, all four estimator values, both output formats (`jsonl` and `table`), states that p-values use seeded circular-shift and IAAFT surrogates and q-values use Benjamini-Hochberg FDR across the window family, and includes the directed-information-not-proof-of-causation disclaimer.
-- `--version` exits `0`.
-- Invalid values return usage errors with exit code `2` before the input file is opened. Invalid values include empty `--source` or `--target`, zero `--window` or `--hop`, zero lag values, zero `--surrogates`, non-finite `--alpha`, `--alpha` outside `(0, 1)`, malformed `--lags`, and `--hop` without `--window`.
-- All estimator values, rolling windows, and both output formats are supported.
-- With `--window` set and `--hop` unset, hop equals the window value. With `--window` unset, one window covers the full series and `--hop` is not allowed.
-- Windows use half-open bounds `[start, end)` with `end = start + window`. Starts are `0, hop, 2 * hop, ...`; trailing incomplete windows are dropped. A window longer than the series produces no complete window and returns a data error with exit code `1`. Window iteration is overflow-safe.
-- Format is auto-detected by the first non-whitespace byte: `{` means JSONL, otherwise CSV. Empty input is a data error.
-- Column kind follows the estimator: `discrete` reads discrete columns; `ordinal`, `kernel`, and `ksg` read continuous columns. Missing, wrong-kind, empty, mismatched, or short selected columns return a data error with exit code `1`.
-- Fixed estimator parameters: `discrete` uses MLE transfer entropy through `infomeasure 0.7.0` with configured lags and step `1`; `ordinal` uses order `3`, step `1`, stable `true`, and configured history lags; `kernel` uses box kernel bandwidth `1.0`, step `1`, and configured history lags; `ksg` uses `k=3` and noise `0.0` through `infomeasure 0.7.0` and ignores configured lags, history, and step, so KSG output records configured lags without lag sensitivity.
-- Surrogate nulls: `discrete` rotates the source relative to the fixed target with seeded nonzero circular-shift offsets in `1..n` drawn with `StdRng`. Continuous estimators (`ordinal`, `kernel`, `ksg`) use IAAFT of the source, preserving the exact sample multiset with an approximate original FFT amplitude spectrum, at most 100 iterations, deterministic seeded shuffling, and finite values; continuous seeds mix with splitmix64. Non-finite surrogate estimates return a data error.
-- Empirical p-value: `(1 + count(surrogate >= observed)) / (surrogates + 1)`, with p in `(0, 1]`. q-values use Benjamini-Hochberg FDR across the window family, including all rows of a multi-window report.
-- Same input, options, and seed produce byte-identical JSONL or TSV. Changing the seed changes surrogate series for non-constant series; constant series have identical surrogates for any seed.
-- `--verbose` writes per-window timing lines of the form `window 0..4: ...s` to stderr only. Stdout is byte-identical to non-verbose JSONL or TSV, and non-verbose runs have empty stderr and no wall-clock values.
-- A valid run exits `0`. On failure, the CLI writes one stderr line, emits no stdout, and does not panic.
+- `AnalyzeArgs::into_config` parses `--lags`, builds a `Config`, and calls `Config::validate`. The command-line parser rejects missing required options, unknown flags, and invalid numeric or enum values with exit code `2`. `parse_lags` and `Config::validate` reject malformed `--lags`, empty or whitespace-only `--source` and `--target`, zero `--window` or `--hop`, `--hop` without `--window`, zero lag values, zero `--surrogates`, and non-finite or out-of-range `--alpha`. Configuration failures return `CausonError::Usage` with exit code `2` before the input file is opened.
+- Input format is detected by the first byte that is not ASCII whitespace. `{` means JSONL. Any other byte means CSV. Empty or whitespace-only input is a data error. `discrete` reads discrete `i32` columns. `ordinal`, `kernel`, and `ksg` read continuous `f64` columns. Missing, wrong-kind, empty, mismatched-length, or too-short selected columns return a data error with exit code `1`. See [input/README.md](../input/README.md) and [estimate/README.md](../estimate/README.md).
+- With `--window` set and `--hop` unset, hop equals the window length. With `--window` unset, one window covers the full series and `--hop` is not allowed. Bounds are half-open `[start, end)` with `end = start + window`. Starts are `0, hop, 2 * hop, ...`. Trailing incomplete windows are dropped. Window iteration is overflow-safe. A window longer than the series produces no complete window and returns a data error with exit code `1`.
+- Estimator parameters are fixed as follows.
+
+| Estimator | Column kind | Fixed parameters | Lags |
+| --- | --- | --- | --- |
+| `discrete` | `Discrete` (`i32`) | MLE transfer entropy through `infomeasure 0.7.0`, step `1` | `lags[0]` is source history and `lags[1]` is target history. Configured lags apply. |
+| `ordinal` | `Continuous` (`f64`) | Order `3`, step `1`, stable `true` | Configured history lags apply. |
+| `kernel` | `Continuous` (`f64`) | Box kernel with bandwidth `1.0`, step `1` | Configured history lags apply. |
+| `ksg` | `Continuous` (`f64`) | `k=3` and noise `0.0` through `infomeasure 0.7.0` | Ignores configured lags, history, and step. Output records configured lags and has no lag sensitivity. |
+
+- Series and window length must be at least `max(L, K) + 1` for `discrete`, `max(L, K) + 3` for `ordinal` and `kernel`, and `max(L, K) + 5` for `ksg`. Shorter series or windows return a data error with exit code `1`.
+- Discrete analysis rotates the source left by seeded nonzero circular-shift offsets in `1..n` drawn with `StdRng`. Continuous estimators (`ordinal`, `kernel`, `ksg`) use IAAFT of the source, preserving the exact sample multiset with an approximate original FFT amplitude spectrum, at most 100 iterations, deterministic seeded shuffling, and finite values. `analyze` derives a per-window base seed from `--seed` and the zero-based window index. Continuous surrogate seeds are mixed through splitmix64. Non-finite surrogate estimates return a data error. The empirical p-value is `(1 + count(surrogate >= observed)) / (surrogates + 1)`, in `(0, 1]`. q-values use Benjamini-Hochberg FDR across the window family, so a full-series report has `q_value` equal to `p_value`.
+- Same input, options, and seed produce byte-identical JSONL or TSV. Changing the seed can change surrogate series for non-constant series. Constant series have identical surrogates for any seed.
+- `--verbose` writes per-window timing lines of the form `window 0..4: ...s` to stderr only, with seconds formatted to six decimal places. Stdout is byte-identical to non-verbose JSONL or TSV. Non-verbose runs have empty stderr and no wall-clock values.
+- A valid run exits `0`. For errors returned by `Cli::run`, the CLI writes one formatted stderr line, emits no stdout, and exits `1` or `2`. Argument parsing errors print a usage message to stderr and exit `2`. Data errors do not panic.
 
 ## Output
 
-JSONL uses schema `v:1` with one compact row per window and fields in this order: `v`, `window`, `source`, `target`, `measure`, `estimator`, `lags`, `surrogates`, `seed`, `alpha`, `estimate`, `p_value`, `q_value`. `window` has half-open indices `{"start": start, "end": end}`; `v` is `1`; `measure` is `transfer_entropy`; `estimator` is lowercase; `lags` is `[L, K]`; `p_value` and `q_value` are numeric JSON numbers.
+JSONL uses schema `v:1` with one compact row per window and fields in this order: `v`, `window`, `source`, `target`, `measure`, `estimator`, `lags`, `surrogates`, `seed`, `alpha`, `estimate`, `p_value`, `q_value`. `window` has half-open indices `{"start": start, "end": end}`. `v` is `1`. `measure` is `transfer_entropy`. `estimator` is lowercase. `lags` is `[L, K]`. `p_value` and `q_value` are numeric JSON numbers. The full field contract is in [report/README.md](../report/README.md) and [causon-v1.schema.json](../../schema/causon-v1.schema.json).
 
-`--format table` writes deterministic TSV with this header and one trailing newline per row:
+`--format table` writes deterministic TSV with this header and one row per complete window:
 
 ```text
 window_start	window_end	source	target	measure	estimator	lags	surrogates	seed	alpha	estimate	p_value	q_value
 ```
 
-Table rows use `L,K` for `lags`, lowercase estimator names, and `Display` formatting for numeric fields, with `f64` values formatted by the standard `f64` `Display` implementation.
+Table rows use `L,K` for `lags`, lowercase estimator names, and `Display` formatting for numeric fields, with `f64` values formatted by the standard `f64` `Display` implementation. The header and every data row end with a newline.
 
-Example JSONL output for an eight-row series with default options:
+## Examples
+
+From the repository root, analyze an eight-row alternating series with default options:
+
+```bash
+cat > series.csv <<'EOF'
+X,Y
+0,0
+1,1
+0,0
+1,1
+0,0
+1,1
+0,0
+1,1
+EOF
+cargo build --release --locked
+./target/release/causon analyze series.csv --source X --target Y
+```
+
+Output:
 
 ```json
 {"v":1,"window":{"start":0,"end":8},"source":"X","target":"Y","measure":"transfer_entropy","estimator":"discrete","lags":[1,1],"surrogates":199,"seed":0,"alpha":0.05,"estimate":0.0,"p_value":1.0,"q_value":1.0}
 ```
 
-Example TSV output for a deterministic alternating X/Y CSV with 12 rows and options `--window 4 --hop 4 --seed 7 --format table`:
+For a 12-row CSV where every `X` value is `0` and every `Y` value is `1`, options `--window 4 --hop 4 --seed 7 --format table` produce:
 
 ```text
 window_start	window_end	source	target	measure	estimator	lags	surrogates	seed	alpha	estimate	p_value	q_value
@@ -72,7 +96,7 @@ window_start	window_end	source	target	measure	estimator	lags	surrogates	seed	alp
 8	12	X	Y	transfer_entropy	discrete	1,1	199	7	0.05	0	1	1
 ```
 
-## Exit Codes
+## Exit codes
 
 | Code | Meaning |
 | --- | --- |
@@ -80,4 +104,14 @@ window_start	window_end	source	target	measure	estimator	lags	surrogates	seed	alp
 | `1` | Data or I/O error |
 | `2` | Usage error |
 
-See [error/README.md](../error/README.md) for error variants, [input/README.md](../input/README.md) for input formats, [estimate/README.md](../estimate/README.md) for estimator parameters, [window/README.md](../window/README.md) for window bounds, [report/README.md](../report/README.md) for report schemas, [surrogate/README.md](../surrogate/README.md) for null generators, and [stats/README.md](../stats/README.md) for p-values and q-values.
+## Related documentation
+
+- [Project README](../../README.md)
+- [Source overview](../README.md)
+- [Error reference](../error/README.md)
+- [Input reference](../input/README.md)
+- [Estimate reference](../estimate/README.md)
+- [Window reference](../window/README.md)
+- [Report reference](../report/README.md)
+- [Surrogate reference](../surrogate/README.md)
+- [Stats reference](../stats/README.md)

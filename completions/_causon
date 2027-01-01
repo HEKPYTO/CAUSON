@@ -1,0 +1,42 @@
+#compdef causon
+
+_causon() {
+  local -a commands
+  commands=(
+    'analyze:Analyze directed information between source and target columns'
+  )
+
+  _arguments -C \
+    '--help[Show help]' \
+    '--version[Show version]' \
+    '1:command:->command' \
+    '*::arg:->args'
+
+  case "$state" in
+    command)
+      _describe 'command' commands
+      ;;
+    args)
+      case "$words[1]" in
+        analyze)
+          _arguments \
+            '--source[Source column name]:column:' \
+            '--target[Target column name]:column:' \
+            '--window[Rolling window length in samples]:samples:' \
+            '--hop[Step size between windows]:samples:' \
+            '--estimator[Estimator to use]:estimator:(discrete ordinal kernel ksg)' \
+            '--lags[Two comma-separated positive lag values]:lags:' \
+            '--surrogates[Number of surrogate series]:count:' \
+            '--alpha[Significance threshold between 0 and 1]:alpha:' \
+            '--seed[Random seed]:seed:' \
+            '--format[Output format]:format:(jsonl table)' \
+            '--verbose[Print per-window timing to stderr]' \
+            '--help[Show help]' \
+            '--version[Show version]' \
+            '1:input file:_files'
+          ;;
+      esac
+      ;;
+  esac
+}
+_causon "$@"

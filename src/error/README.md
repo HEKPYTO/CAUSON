@@ -1,8 +1,8 @@
-# Causon Errors
+# error
+
+Typed errors for `causon`, their display format, and exit code mapping. Implemented in [`mod.rs`](mod.rs).
 
 ## Variants
-
-`CausonError` carries three variants:
 
 | Variant | Payload | Exit code | Meaning |
 | --- | --- | --- | --- |
@@ -10,60 +10,65 @@
 | `Data(String)` | Message | `1` | Invalid or unusable input data, window bounds, or estimation result |
 | `Usage(String)` | Message | `2` | Invalid command usage or configuration |
 
-## Display
+## Display and source
 
-`Display` formats each variant on one line:
-
-| Variant | Format |
+| Variant | `Display` format |
 | --- | --- |
 | `Io` | `io error: <message>` |
 | `Data` | `data error: <message>` |
 | `Usage` | `usage error: <message>` |
 
-Embedded newlines in the message are collapsed to spaces. `std::error::Error::source` returns the inner `std::io::Error` for `Io` and `None` for `Data` and `Usage`. `From<std::io::Error>` converts into `CausonError::Io`.
+`Display` joins embedded newlines with spaces, so each error prints on one line. `std::error::Error::source` returns the inner `std::io::Error` for `Io` and `None` for `Data` and `Usage`. `From<std::io::Error>` converts an I/O error into `CausonError::Io`.
 
-## Exit Codes
+`CausonError::exit_code` maps `Io` and `Data` to `1` and `Usage` to `2`.
+
+## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including `--help` and `--version` |
 | `1` | Data or I/O error |
-| `2` | Usage error |
+| `2` | Usage error or argument parsing error |
 
-`CausonError::exit_code` maps `Io` and `Data` to `1` and `Usage` to `2`. On failure, the CLI writes the formatted error as one stderr line and emits no stdout. Data errors do not panic.
+`main` prints each error returned by `Cli::run` as one stderr line and exits with `exit_code`. Input, configuration, and analysis failures emit no stdout. Data errors do not panic.
 
-## Usage Error Sources
+## Usage errors
 
-Usage errors with exit code `2` come from:
+`CausonError::Usage` with exit code `2` comes from:
 
-- Invalid CLI values: malformed `--lags`, invalid numeric or enum arguments, missing required arguments, zero `--window` or `--hop`, `--hop` without `--window`, zero lag values, zero `--surrogates`, non-finite `--alpha`, or `--alpha` outside `(0, 1)`.
-- `Config::validate` failures: empty `source` or `target`, non-finite or out-of-range `alpha`, `window` equal to `Some(0)`, `hop` equal to `Some(0)`, `hop` without `window`, zero lag values, or zero `surrogates`.
+- `AnalyzeArgs::into_config` when `--lags` has invalid syntax or a wrong number of parts.
+- `Config::validate` when `source` or `target` is empty or whitespace-only, `alpha` is non-finite or outside `(0, 1)`, `window` or `hop` is `Some(0)`, `hop` is set without `window`, either lag is zero, or `surrogates` is zero.
 
-All estimators, rolling window settings, and output formats are supported. Invalid configuration is rejected before the input file is opened.
+`Cli::run` calls `AnalyzeArgs::into_config`, which calls `Config::validate`, before opening the input file; `analyze` validates again after reading the `Table`. The CLI writes `usage error: <message>` to stderr and emits no stdout. In the CLI, argument parsing also rejects missing required options, unknown flags, and invalid numeric or enum arguments before configuration validation. Argument parsing exits `2` and prints a usage message to stderr.
 
-## Data and I/O Error Sources
+`--window 0`, `--hop 0`, `--hop` without `--window`, `--surrogates 0`, zero lag values, empty or whitespace-only `--source` and `--target`, and non-finite or out-of-range `--alpha` exit `2` before the input file is opened.
 
-- `Io` errors cover input file open and read failures.
-- `Data` errors cover empty input, malformed CSV or JSONL content, missing or invalid selected column values, missing, wrong-kind, mismatched, empty, or short selected columns, no complete window, a window longer than the series, a series too short for the estimator or lags, and a non-finite observed estimate.
-- A non-finite surrogate estimate during `analyze` returns `Data`.
-- `window::WindowIter` returns `Data` for zero window, zero hop, or hop without window; window iteration is overflow-safe and `analyze` returns `Data` when no complete window exists.
-- `surrogate::circular_shift_indices` returns `Data` when `len < 2`.
-- `surrogate::block_shuffle` returns `Data` when `block_len == 0`.
-- `surrogate::iaaft_surrogate` returns `Data` on failed generation or a non-finite value.
-- `stats::empirical_p_value` returns `Data` when `surrogates == 0` or `exceedances > surrogates`.
-- `stats::benjamini_hochberg` returns `Data` when any p-value is non-finite or outside `(0, 1]`.
+## Data and I/O errors
 
-CLI configuration errors for zero window or hop and hop without window exit `2`. Runtime data checks, including no complete window and a window longer than the series, exit `1`.
+`Io` errors with exit code `1` cover input file open and read failures and output write failures for stdout and stderr. Input I/O messages include the path.
 
-Malformed JSONL input exits `1` with empty stdout and one stderr line starting `data error: `. Running `causon analyze missing.csv --source X --target Y --alpha 1.5` exits `2` before the input file is opened, with empty stdout and one stderr line starting `usage error: `.
+`Data` errors with exit code `1` cover:
 
-See [input/README.md](../input/README.md) for input rules, [estimate/README.md](../estimate/README.md) for estimator guards, [window/README.md](../window/README.md) for window bounds and errors, [surrogate/README.md](../surrogate/README.md) for null generator guards, [stats/README.md](../stats/README.md) for statistical guards, and [cli/README.md](../cli/README.md) for command behavior.
+- Input format and parsing failures from [input/README.md](../input/README.md): empty input, malformed CSV or JSONL content, empty, duplicate, or non-UTF-8 CSV headers, missing selected columns, wrong CSV field counts, blank JSONL lines, non-object JSONL lines, missing or null selected keys, wrong JSON value types, invalid selected values, non-finite continuous values, invalid UTF-8 in CSV headers or selected values, and invalid UTF-8 JSONL lines.
+- Column checks in `analyze`: missing, wrong-kind, empty, or mismatched-length selected columns.
+- Window iteration in [window/README.md](../window/README.md): `WindowIter::new` rejects zero window, zero hop, and hop without window. `analyze` returns `Data` when no complete window exists, including when the window is longer than the series. Window iteration is overflow-safe.
+- Estimation in [estimate/README.md](../estimate/README.md): a series too short for the selected estimator and lags, and a non-finite observed estimate.
+- Surrogates in [surrogate/README.md](../surrogate/README.md): `circular_shift_indices` rejects `len < 2`, `block_shuffle` rejects `block_len == 0`, and `iaaft_surrogate` rejects empty input or non-finite input values. A non-finite surrogate estimate during `analyze` returns `Data`.
+- Statistics in [stats/README.md](../stats/README.md): `empirical_p_value` rejects `surrogates == 0` and `exceedances > surrogates`. `benjamini_hochberg` rejects any p-value that is non-finite or outside `(0, 1]`.
 
-## Related Documentation
+CLI configuration errors for zero window or hop and hop without window exit `2` before the input file is opened. Runtime data checks, including no complete window and a window longer than the series, exit `1`.
+
+## Examples
+
+Malformed JSONL input exits `1` with empty stdout and one stderr line starting `data error: `.
+
+With the release binary built from the repository root, running `./target/release/causon analyze missing.csv --source X --target Y --alpha 1.5` exits `2` before the input file is opened, with empty stdout and one stderr line starting `usage error: `.
+
+## Related documentation
 
 - [Project README](../../README.md)
+- [Source overview](../README.md)
 - [CLI reference](../cli/README.md)
-- [Library source overview](../README.md)
 - [Input reference](../input/README.md)
 - [Estimate reference](../estimate/README.md)
 - [Window reference](../window/README.md)

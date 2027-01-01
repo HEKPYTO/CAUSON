@@ -1,41 +1,42 @@
-# Causon Input
+# input
+
+CSV and JSONL readers that return typed `Table` columns for `analyze`. Implemented in [`mod.rs`](mod.rs).
 
 ## API
 
-`read_table(path, &[(name, ColumnKind)])` reads named columns from a CSV or JSONL file and returns `Result<Table, CausonError>`.
+`read_table(path: &Path, columns: &[(&str, ColumnKind)]) -> Result<Table, CausonError>` reads the requested columns from a CSV or JSONL file.
 
 | Type | Definition or role |
 | --- | --- |
-| `ColumnKind` | `Discrete` or `Continuous` selects the column type |
+| `ColumnKind` | `Discrete` or `Continuous`, selecting the column type and parser |
 | `Column` | `Column::Discrete(Vec<i32>)` or `Column::Continuous(Vec<f64>)` |
-| `Table` | Typed column collection passed to `analyze` |
+| `Table` | `BTreeMap<String, Column>` holding the requested columns keyed by name |
 
-Each requested column name maps to one `Column`. A discrete column holds `i32` values; a continuous column holds `f64` values. File open and read failures return `CausonError::Io`. Format, header, line, and selected value failures return `CausonError::Data`.
+Each requested column name maps to one `Column`. Unrequested columns are not stored. A discrete column holds `i32` values. A continuous column holds `f64` values. File open and read failures return `CausonError::Io`. Format, header, line, and selected value failures return `CausonError::Data`. Error messages include the path and, where available, line, column, or header context.
 
-## Format Detection
+## Format detection
 
-Format is auto-detected by the first non-whitespace byte:
+Format is detected from the first byte that is not ASCII whitespace:
 
 | First non-whitespace byte | Format |
 | --- | --- |
 | `{` | JSONL |
 | Any other byte | CSV |
 
-Empty input is a data error.
+Empty input and whitespace-only input return `CausonError::Data`.
 
 ## CSV
 
-CSV input is parsed with the `csv` crate with headers enabled.
+CSV input is parsed with the `csv` crate with headers enabled, exact field counts, and no header trimming.
 
-- Header names must match requested column names exactly.
-- An empty header or a duplicate header is a data error for the whole file, including when the affected column is not selected.
-- A row with the wrong number of fields is a data error.
-- Selected column values are trimmed of ASCII whitespace before numeric parsing.
-- An empty trimmed value in a selected column is a data error.
-- A non-numeric selected value is a data error.
-- `ColumnKind::Discrete` values parse as `i32`; `ColumnKind::Continuous` values parse as `f64`.
-- Unselected columns are ignored, even when their values are malformed.
-- Missing selected columns are data errors.
+- Header names must be valid UTF-8, non-empty, and unique for the whole file. Empty, duplicate, or non-UTF-8 headers are data errors, including when the affected column is not selected.
+- A UTF-8 BOM at the start of a CSV file is accepted.
+- Header names must match requested column names exactly and are not trimmed. Missing selected headers are data errors.
+- Every row must have the same number of fields as the header. Short or long rows are data errors with line context.
+- Selected values are trimmed of ASCII whitespace before numeric parsing. Quoted selected values are unquoted by the CSV parser and then trimmed.
+- An empty or whitespace-only selected value is a data error.
+- `ColumnKind::Discrete` parsed values must be `i32` values. `ColumnKind::Continuous` parsed values must be finite `f64` values. Non-numeric, overflowing, and non-finite values are data errors.
+- Unselected columns are ignored, including malformed values and quoted embedded commas. A structurally invalid CSV file still fails.
 
 Example:
 
@@ -51,13 +52,13 @@ X,Y
 
 Each line must contain one JSON object.
 
-- Blank lines are data errors.
-- A line that is not a JSON object is a data error.
+- Blank and whitespace-only lines are data errors.
+- Malformed JSON and non-object lines are data errors with path and line context, plus a column position where available.
 - Every selected key must exist in each object and must be non-null.
-- `ColumnKind::Discrete` requires an integer JSON number fitting `i32`. Numbers written with a fraction or exponent, such as `1.0` and `1e2`, are rejected even when numerically integral.
-- `ColumnKind::Continuous` requires a finite JSON number.
-- Extra keys are ignored.
-- Missing selected keys, null selected values, wrong value types, and non-finite continuous values are data errors.
+- `ColumnKind::Discrete` requires an integer JSON number fitting `i32`. Numbers written with a fraction or exponent, such as `1.0` and `1e2`, are rejected even when numerically integral. Out-of-range integers are rejected.
+- `ColumnKind::Continuous` requires a finite JSON number. Wrong value types and non-finite numbers are data errors.
+- Extra keys are ignored, including arbitrary values under those keys.
+- Invalid UTF-8 lines are data errors.
 
 Example:
 
@@ -73,14 +74,15 @@ Example:
 | Condition | Variant | Exit code |
 | --- | --- | --- |
 | File open or read failure | `Io` | `1` |
-| Empty input, malformed CSV or JSONL, invalid selected value, or missing selected column | `Data` | `1` |
+| Empty input, malformed CSV or JSONL, invalid header or selected value, missing selected column, or non-finite continuous value | `Data` | `1` |
 
 See [error/README.md](../error/README.md) for display format and exit codes.
 
-## Related Documentation
+## Related documentation
 
 - [Project README](../../README.md)
-- [Library source overview](../README.md)
+- [Source overview](../README.md)
 - [CLI reference](../cli/README.md)
 - [Estimate reference](../estimate/README.md)
 - [Report reference](../report/README.md)
+- [Error reference](../error/README.md)

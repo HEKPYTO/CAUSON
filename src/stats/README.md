@@ -1,6 +1,8 @@
-# Causon Stats
+# stats
 
-## Empirical p-Value
+Empirical surrogate p-values and Benjamini-Hochberg false discovery rate adjustment. Implemented in [`mod.rs`](mod.rs).
+
+## Empirical p-value
 
 `empirical_p_value(exceedances: usize, surrogates: usize) -> Result<f64, CausonError>` computes:
 
@@ -20,25 +22,32 @@ Examples:
 | `empirical_p_value(4, 3)` | `Data` error |
 | `empirical_p_value(0, 0)` | `Data` error |
 
-## Benjamini-Hochberg Adjustment
+## Benjamini-Hochberg adjustment
 
 `benjamini_hochberg(p_values: &[f64]) -> Result<Vec<f64>, CausonError>` adjusts p-values across a family.
 
 - An empty slice returns an empty vector.
-- Each p-value must be finite and lie in `(0, 1]`; any non-finite or out-of-range value returns `CausonError::Data`.
-- Values are sorted in stable ascending order.
-- For `m` p-values sorted as `p_1 <= ... <= p_m`, adjusted values are `q_i = min_{j >= i} (m / j * p_j)`, computed step-up from the largest index and capped at `1.0`.
-- The returned vector preserves the original input order; stable sorting keeps equal p-values in input order.
+- Each p-value must be finite and lie in `(0, 1]`. Any non-finite or out-of-range value returns `CausonError::Data`.
+- Values are sorted in stable ascending order. Ties keep their input order.
+- For `m` p-values sorted as `p_1 <= ... <= p_m`, adjusted values are `q_i = min(1.0, min_{j >= i} (m * p_j) / j)`, computed step-up from the largest index.
+- The returned vector preserves the original input order.
 
-Example: `p_values = [0.0625, 0.125, 0.25, 0.5]` returns `[0.25, 0.25, 0.3333333333333333, 0.5]`.
+Examples:
 
-## Usage in Analysis
+| Input `p_values` | Result |
+| --- | --- |
+| `[0.0625, 0.125, 0.25, 0.5]` | `[0.25, 0.25, 0.3333333333333333, 0.5]` |
+| `[0.5, 0.0625, 0.25, 0.125]` | `[0.5, 0.25, 0.3333333333333333, 0.25]` |
 
-Analysis computes one empirical p-value per window from seeded surrogates: circular-shift surrogates for `discrete`, and IAAFT surrogates for `ordinal`, `kernel`, and `ksg`. Benjamini-Hochberg adjustment is applied across the window family. A single full-series window yields `q_value` equal to `p_value`; a rolling report with multiple rows adjusts across all rows.
+## Usage in analysis
+
+`analyze` computes one empirical p-value per window from seeded surrogates. `discrete` uses circular-shift surrogates. `ordinal`, `kernel`, and `ksg` use IAAFT surrogates. Exceedances count surrogate estimates greater than or equal to the observed estimate.
+
+Benjamini-Hochberg adjustment is applied across the report's window family. A single full-series window yields `q_value` equal to `p_value`. A rolling report with multiple rows adjusts across all rows.
 
 ## Calibration
 
-Null calibration runs 100 independent trials per estimator at alpha `0.05` with fixed deterministic seeds and deterministic output. False positives are bounded at 9 or fewer per estimator (binomial bound).
+Null calibration runs 100 independent trials per estimator at alpha `0.05` with fixed deterministic seeds and deterministic output. False positives are rows with `p_value <= 0.05`. Each estimator is bounded at 9 or fewer false positives (binomial bound).
 
 | Estimator | Trials | Alpha | False positives | Bound |
 | --- | --- | --- | --- | --- |
@@ -73,10 +82,10 @@ let q = benjamini_hochberg(&[0.0625, 0.125, 0.25, 0.5]).expect("valid p-values")
 assert_eq!(q, vec![0.25, 0.25, 0.3333333333333333, 0.5]);
 ```
 
-## Related Documentation
+## Related documentation
 
 - [Project README](../../README.md)
-- [Library source overview](../README.md)
+- [Source overview](../README.md)
 - [CLI reference](../cli/README.md)
 - [Error reference](../error/README.md)
 - [Surrogate reference](../surrogate/README.md)
