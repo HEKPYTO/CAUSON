@@ -1,11 +1,13 @@
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::WindowBounds;
 use crate::config::{Config, Estimator, OutputFormat};
 use crate::error::CausonError;
-use crate::input::{ColumnKind, read_table};
+use crate::input::read_table;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -28,7 +30,7 @@ pub enum Command {
 #[derive(Debug, Clone, Args)]
 #[command(
     about = "Analyze directed information between source and target columns",
-    long_about = "Analyze directed information between source and target columns.\n\nDiscrete p-values use seeded circular-shift surrogates and q-values use Benjamini-Hochberg FDR across rows.\n\nResults report directed information, not proof of causation."
+    long_about = "Analyze directed information between source and target columns.\n\nEstimators: discrete (discrete MLE with circular-shift surrogates), ordinal (order 3, step 1, stable, with IAAFT surrogates), kernel (box kernel, bandwidth 1.0, with IAAFT surrogates), and ksg (k=3, noise 0.0, with IAAFT surrogates; infomeasure 0.7.0 ignores configured lags for ksg).\n\nRolling windows use --window with optional --hop; hop defaults to the window length and incomplete trailing windows are dropped.\n\nOutputs: jsonl (schema v1) and table (tab-separated text with header). --verbose prints per-window timing to stderr only.\n\nq-values use Benjamini-Hochberg FDR across rows.\n\nResults report directed information, not proof of causation."
 )]
 pub struct AnalyzeArgs {
     #[arg(value_name = "INPUT", help = "Input data file")]
@@ -78,6 +80,8 @@ pub struct AnalyzeArgs {
     pub seed: u64,
     #[arg(long, value_enum, default_value = "jsonl", help = "Output format")]
     pub format: OutputFormat,
+    #[arg(long, help = "Print per-window timing to stderr")]
+    pub verbose: bool,
 }
 
 fn invalid_lags(raw: &str) -> CausonError {
@@ -104,7 +108,7 @@ impl AnalyzeArgs {
             source: self.source,
             target: self.target,
             window: self.window,
-            hop: self.hop.or(self.window),
+            hop: self.hop,
             estimator: self.estimator,
             lags: parse_lags(&self.lags)?,
             surrogates: self.surrogates,
@@ -117,26 +121,56 @@ impl AnalyzeArgs {
     }
 }
 
+fn write_report(report: &crate::Report, format: OutputFormat) -> Result<(), CausonError> {
+    let output = match format {
+        OutputFormat::Jsonl => report.to_jsonl(),
+        OutputFormat::Table => report.to_table(),
+    };
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(output.as_bytes())
+        .map_err(CausonError::Io)?;
+    stdout.flush().map_err(CausonError::Io)?;
+    Ok(())
+}
+
+fn write_timings(timings: &[(WindowBounds, Duration)]) -> Result<(), CausonError> {
+    let mut stderr = std::io::stderr().lock();
+    for (bounds, duration) in timings {
+        writeln!(
+            stderr,
+            "window {}..{}: {:.6}s",
+            bounds.start,
+            bounds.end,
+            duration.as_secs_f64()
+        )
+        .map_err(CausonError::Io)?;
+    }
+    stderr.flush().map_err(CausonError::Io)?;
+    Ok(())
+}
+
 impl Cli {
     pub fn run(self) -> Result<(), CausonError> {
         match self.command {
             Command::Analyze(args) => {
+                let verbose = args.verbose;
                 let input = args.input.clone();
                 let config = args.into_config()?;
-                crate::validate_supported(&config)?;
+                let kind = crate::required_column_kind(config.estimator);
                 let columns = [
-                    (config.source.as_str(), ColumnKind::Discrete),
-                    (config.target.as_str(), ColumnKind::Discrete),
+                    (config.source.as_str(), kind),
+                    (config.target.as_str(), kind),
                 ];
                 let table = read_table(Path::new(&input), &columns)?;
-                let report = crate::analyze(&table, &config)?;
-                let output = report.to_jsonl();
-                let mut stdout = std::io::stdout().lock();
-                stdout
-                    .write_all(output.as_bytes())
-                    .map_err(CausonError::Io)?;
-                stdout.flush().map_err(CausonError::Io)?;
-                Ok(())
+                let report = if verbose {
+                    let (report, timings) = crate::analyze_timed(&table, &config)?;
+                    write_timings(&timings)?;
+                    report
+                } else {
+                    crate::analyze(&table, &config)?
+                };
+                write_report(&report, config.format)
             }
         }
     }

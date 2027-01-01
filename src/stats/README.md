@@ -34,7 +34,24 @@ Example: `p_values = [0.0625, 0.125, 0.25, 0.5]` returns `[0.25, 0.25, 0.3333333
 
 ## Usage in Analysis
 
-Default discrete analysis computes one empirical p-value per window from seeded circular-shift surrogates and applies Benjamini-Hochberg across the window family. Currently one full-series window is produced, so `q_value` equals `p_value` for the row.
+Analysis computes one empirical p-value per window from seeded surrogates: circular-shift surrogates for `discrete`, and IAAFT surrogates for `ordinal`, `kernel`, and `ksg`. Benjamini-Hochberg adjustment is applied across the window family. A single full-series window yields `q_value` equal to `p_value`; a rolling report with multiple rows adjusts across all rows.
+
+## Calibration
+
+Null calibration runs 100 independent trials per estimator at alpha `0.05` with fixed deterministic seeds and deterministic output. False positives are bounded at 9 or fewer per estimator (binomial bound).
+
+| Estimator | Trials | Alpha | False positives | Bound |
+| --- | --- | --- | --- | --- |
+| `discrete` | 100 | 0.05 | 8 | <= 9 |
+| `ordinal` | 100 | 0.05 | 5 | <= 9 |
+| `kernel` | 100 | 0.05 | 2 | <= 9 |
+| `ksg` | 100 | 0.05 | 1 | <= 9 |
+
+Run the calibration check from the repository root (about 29 s):
+
+```bash
+cargo test --locked --test calibration -- --nocapture
+```
 
 ## Errors
 
@@ -63,4 +80,5 @@ assert_eq!(q, vec![0.25, 0.25, 0.3333333333333333, 0.5]);
 - [CLI reference](../cli/README.md)
 - [Error reference](../error/README.md)
 - [Surrogate reference](../surrogate/README.md)
+- [Window reference](../window/README.md)
 - [Report reference](../report/README.md)

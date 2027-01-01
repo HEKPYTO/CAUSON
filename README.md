@@ -4,29 +4,28 @@
 
 ## Overview
 
-Causon is a CPU-only Rust CLI and library for directed information analysis of stationary multi-column series. It computes discrete transfer entropy over CSV or JSONL input and reports seeded circular-shift surrogate p-values with Benjamini-Hochberg q-values. Results report directed information, not proof of causation.
+Causon is a CPU-only Rust CLI and library for directed information analysis of stationary multi-column series. It computes transfer entropy with discrete, ordinal, kernel, and KSG estimators, supports rolling windows, and reports estimates with seeded surrogate p-values and Benjamini-Hochberg q-values. Results report directed information, not proof of causation.
 
 ## Features
 
 - Rust runtime only and CPU only.
 - Crate `causon`, version `0.1.0`, edition `2024`, license Apache-2.0.
-- Input formats: CSV and JSONL, auto-detected by the first non-whitespace byte (`{` means JSONL, otherwise CSV). Empty input is a data error.
-- Typed `Config`, `Estimator`, `OutputFormat`, `Table`, `Column`, and `ColumnKind` types, plus `read_table(path, &[(name, ColumnKind)])`.
-- Public `analyze(input: &Table, config: &Config) -> Result<Report, CausonError>`.
-- Public `causon::surrogate` module with `circular_shift_indices`, `circular_shift`, and `block_shuffle`; public `causon::stats` module with `empirical_p_value` and `benjamini_hochberg`.
-- Current `causon analyze` runs use the `discrete` estimator on a single full-series window for CSV or JSONL input.
-- Default discrete null: circular shift rotates the source relative to the fixed target. Offsets are nonzero, drawn uniformly from `1..n` with `StdRng` seeded from `--seed`. One surrogate series is computed at a time, and none are stored together.
-- Empirical p-value formula: `(1 + count(surrogate >= observed)) / (n_surrogates + 1)`, giving p in `(0, 1]`. q-values use Benjamini-Hochberg FDR across the window family; currently one full-series window so `q_value` equals `p_value` for the row.
-- Same input, options, and seed produce byte-identical JSONL; changing the seed changes the surrogate indices. A non-finite surrogate estimate is a `Data` error.
-- `ordinal`, `kernel`, and `ksg` estimators, `--window`, `--hop`, and `--format table` are accepted by the CLI parser and return usage errors with exit code `2` before the input file is opened.
-- Valid discrete `analyze` runs exit `0` and print exactly one JSONL row with schema `v:1`, numeric `p_value` and `q_value` as JSON numbers, and fields in this order: `v`, `window`, `source`, `target`, `measure`, `estimator`, `lags`, `surrogates`, `seed`, `alpha`, `estimate`, `p_value`, `q_value`.
-- For the single full-series window, `window` is `{"start":0,"end":n}` where `n` is the selected column length, `measure` is `transfer_entropy`, `estimator` is `discrete`, and `estimate` is the `infomeasure` MLE transfer entropy.
-- Error and exit-code contract: `0` success, `1` data or I/O error, `2` usage error. Malformed input or an I/O failure prints one stderr line, prints no stdout, and does not panic.
+- Input formats: CSV and JSONL, detected by the first non-whitespace byte (`{` means JSONL, otherwise CSV). Empty input is a data error.
+- Estimators: `discrete` with configured lags, `ordinal` with order 3, step 1, and stable true, `kernel` with box kernel bandwidth 1.0, and `ksg` with k=3 and noise 0.0 through `infomeasure 0.7.0`. KSG ignores configured lags, history, and step; output records configured lags and has no lag sensitivity.
+- Rolling windows: `--window W --hop H` with half-open bounds `[start, end)`, hop defaults to the window length, and trailing incomplete windows are dropped. A window longer than the series is a data error.
+- Output formats: JSONL schema `v:1` with fixed field order and numeric p and q values, and deterministic TSV through `--format table`.
+- Verbose timing: `--verbose` prints per-window timing lines of the form `window 0..4: ...s` to stderr only. Stdout is byte-identical to non-verbose output, and non-verbose runs have empty stderr and no wall-clock values.
+- Surrogate nulls: discrete analysis uses seeded nonzero circular-shift offsets in `1..n`; ordinal, kernel, and KSG analysis uses IAAFT of the source, preserving the exact sample multiset with an approximate original FFT amplitude spectrum, at most 100 iterations, deterministic seeded shuffling, and finite values. Continuous seeds mix with splitmix64.
+- Statistics: empirical p-values use `(1 + count(surrogate >= observed)) / (surrogates + 1)`; Benjamini-Hochberg FDR is applied across the window family for multi-row reports.
+- Public library APIs: `analyze`, `read_table`, `causon::window::WindowIter`, `Report::to_table`, `surrogate::iaaft_surrogate`, `surrogate::circular_shift_indices`, `surrogate::circular_shift`, `surrogate::block_shuffle`, `stats::empirical_p_value`, and `stats::benjamini_hochberg`.
+- Reproducibility: same input, options, and seed produce byte-identical JSONL or TSV; changing the seed changes surrogate series for non-constant series; constant series have identical surrogates for any seed.
+- Memory budget: peak RSS at or below 131072 KiB (128 MiB) for discrete single-window and rolling runs on 1,000,000 samples.
+- Error contract: exit `0` on success, `1` for data or I/O errors, and `2` for usage errors. Data errors cover malformed input, missing, wrong-kind, empty, or mismatched columns, no complete window, short window or series, and non-finite estimates. Input and I/O failures print one stderr line, print no stdout, and do not panic.
 
 ## CLI
 
 ```text
-causon analyze <INPUT> --source COL --target COL [--window N] [--hop N] [--estimator discrete|ordinal|kernel|ksg] [--lags L,K] [--surrogates N] [--alpha 0.05] [--seed N] [--format jsonl|table]
+causon analyze <INPUT> --source COL --target COL [--window N] [--hop N] [--estimator discrete|ordinal|kernel|ksg] [--lags L,K] [--surrogates N] [--alpha 0.05] [--seed N] [--format jsonl|table] [--verbose]
 ```
 
 | Option | Values | Default |
@@ -42,16 +41,18 @@ causon analyze <INPUT> --source COL --target COL [--window N] [--hop N] [--estim
 | `--alpha` | Finite float in `(0, 1)` | `0.05` |
 | `--seed N` | Unsigned 64-bit integer | `0` |
 | `--format` | `jsonl`, `table` | `jsonl` |
+| `--verbose` | Flag | Off |
 | `--help` | Flag | Not applicable |
 | `--version` | Flag | Not applicable |
 
-`--help` and `--version` exit `0`. `analyze --help` lists every option and enum value, states that p-values use seeded circular-shift surrogates and q-values use Benjamini-Hochberg FDR, and includes the directed-information-not-proof-of-causation disclaimer. Invalid values, missing required arguments, `--hop` without `--window`, non-discrete estimators, `--format table`, and `--window` or `--hop` return usage errors with exit code `2` before the input file is opened. Full behavior is in [src/cli/README.md](src/cli/README.md).
+All four estimators, rolling windows, and both output formats are supported. `--help` and `--version` exit `0`. `analyze --help` lists every option and default, including `--verbose`, all four estimator values, both output formats (`jsonl` and `table`), states that p-values use seeded circular-shift and IAAFT surrogates and q-values use Benjamini-Hochberg FDR, and includes the directed-information-not-proof-of-causation disclaimer. Invalid values, missing required arguments, `--hop` without `--window`, zero window or hop, zero lags, zero surrogates, and invalid alpha values return usage errors with exit code `2` before the input file is opened. Rolling window bounds, output schemas, and full behavior are in [src/cli/README.md](src/cli/README.md).
 
 ## Prerequisites
 
 - Stable Rust toolchain with edition 2024 support.
 - CPU only; no GPU required.
 - `cargo-deny` installed to run `cargo deny check`.
+- GNU time to run the benchmark script described in [benches/README.md](benches/README.md).
 
 ## Quick Start
 
@@ -73,7 +74,7 @@ cargo build --release
 ./target/release/causon analyze series.csv --source X --target Y
 ```
 
-Expected one-line JSONL output:
+Expected one-line JSONL output with default options (seed `0`, 199 surrogates):
 
 ```json
 {"v":1,"window":{"start":0,"end":8},"source":"X","target":"Y","measure":"transfer_entropy","estimator":"discrete","lags":[1,1],"surrogates":199,"seed":0,"alpha":0.05,"estimate":0.0,"p_value":1.0,"q_value":1.0}
@@ -81,23 +82,41 @@ Expected one-line JSONL output:
 
 ## Results
 
-`causon analyze` writes one JSONL row per window. Each row records the MLE transfer entropy estimate, the empirical surrogate p-value, and the Benjamini-Hochberg q-value; for the current single full-series window, `q_value` equals `p_value`. No benchmark results are recorded. The report model and JSONL schema are documented in [src/report/README.md](src/report/README.md).
+Each report row records the transfer entropy estimate, empirical surrogate p-value, and Benjamini-Hochberg q-value. JSONL rows carry schema `v:1` with numeric `p_value` and `q_value`; table rows carry the deterministic TSV columns. Multi-window reports apply Benjamini-Hochberg across the window family.
 
-Null calibration is verified by the test suite.
+### Null Calibration
+
+Null calibration runs 100 independent trials per estimator at alpha `0.05` with fixed deterministic seeds and deterministic output. The binomial bound is at most 9 false positives per estimator.
+
+| Estimator | Trials | Alpha | False positives | Bound |
+| --- | --- | --- | --- | --- |
+| `discrete` | 100 | 0.05 | 8 | <= 9 |
+| `ordinal` | 100 | 0.05 | 5 | <= 9 |
+| `kernel` | 100 | 0.05 | 2 | <= 9 |
+| `ksg` | 100 | 0.05 | 1 | <= 9 |
+
+Reproduce the calibration check from the repository root (about 29 s):
+
+```bash
+cargo test --locked --test calibration -- --nocapture
+```
+
+### Performance
+
+See [benches/README.md](benches/README.md) for benchmark hardware, methodology, measured results, reproduction commands, regression checks, and the peak-RSS budget.
+
+The calibration test takes about 29 s and the suite passes 123 tests. Results report directed information, not proof of causation.
 
 ## Development
 
 Run from the repository root:
 
 ```bash
-cargo build --release
-cargo test
-cargo test --test reproducibility
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked -- --test-threads=1
 cargo deny check
-cargo run --release -- analyze --help
-git config core.hooksPath .githooks
+bash benches/bench.sh --check
 ```
 
 ## Documentation
@@ -106,10 +125,12 @@ git config core.hooksPath .githooks
 - [src/cli/README.md](src/cli/README.md): command surface, options, behavior, determinism, and exit codes.
 - [src/error/README.md](src/error/README.md): error variants, display format, and exit codes.
 - [src/input/README.md](src/input/README.md): CSV and JSONL formats, column typing, errors, and API.
-- [src/estimate/README.md](src/estimate/README.md): transfer entropy adapter, lags, guards, and verification tests.
-- [src/surrogate/README.md](src/surrogate/README.md): circular-shift offsets, rotation, block shuffle, and seeded null generators.
-- [src/stats/README.md](src/stats/README.md): empirical p-values, Benjamini-Hochberg adjustment, and examples.
-- [src/report/README.md](src/report/README.md): report fields, numeric p and q values, and schema examples.
+- [src/estimate/README.md](src/estimate/README.md): estimator parameters, adapters, guards, and verification tests.
+- [src/window/README.md](src/window/README.md): rolling and full-series window bounds, iteration, and errors.
+- [src/surrogate/README.md](src/surrogate/README.md): circular-shift, block shuffle, and IAAFT null generators.
+- [src/stats/README.md](src/stats/README.md): empirical p-values, Benjamini-Hochberg adjustment, calibration, and examples.
+- [src/report/README.md](src/report/README.md): report fields, JSONL and TSV formats, and schema examples.
+- [benches/README.md](benches/README.md): benchmark methodology, hardware, results, reproduction, regression checks, and memory budget.
 
 ## License
 

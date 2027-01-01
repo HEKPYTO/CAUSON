@@ -36,6 +36,13 @@ fn expect_usage<T: std::fmt::Debug>(result: Result<T, CausonError>) -> String {
     }
 }
 
+fn assert_config_usage(mutate: impl FnOnce(&mut Config), needle: &str) {
+    let mut config = base_config();
+    mutate(&mut config);
+    let message = expect_usage(analyze(&Table::new(), &config));
+    assert!(message.contains(needle), "{message}");
+}
+
 #[test]
 fn single_window_constant_series_matches_schema_snapshot() {
     let input = Table::from([
@@ -145,53 +152,33 @@ fn short_series_guard_rejects_no_embedding_rows() {
     assert!(message.contains("length"), "{message}");
 }
 
-fn assert_estimator_usage(estimator: Estimator) {
-    let empty = Table::new();
-    let mut config = base_config();
-    config.estimator = estimator;
-    let message = expect_usage(analyze(&empty, &config));
-    assert!(message.contains("estimator"), "{message}");
-}
-
 #[test]
-fn unsupported_config_is_a_usage_error_before_table_checks() {
-    assert_estimator_usage(Estimator::Ordinal);
-    assert_estimator_usage(Estimator::Kernel);
-    assert_estimator_usage(Estimator::Ksg);
-
-    let empty = Table::new();
-    let mut config = base_config();
-    config.format = OutputFormat::Table;
-    let message = expect_usage(analyze(&empty, &config));
-    assert!(message.contains("table"), "{message}");
-
-    let mut config = base_config();
-    config.window = Some(10);
-    config.hop = Some(5);
-    let message = expect_usage(analyze(&empty, &config));
-    assert!(message.contains("window"), "{message}");
-
-    let mut config = base_config();
-    config.hop = Some(5);
-    let message = expect_usage(analyze(&empty, &config));
-    assert!(message.contains("hop"), "{message}");
-
-    let mut config = base_config();
-    config.alpha = 1.5;
-    let message = expect_usage(analyze(&empty, &config));
-    assert!(message.contains("alpha"), "{message}");
+fn config_validation_is_a_usage_error_before_table_checks() {
+    assert_config_usage(|config| config.alpha = 1.5, "alpha");
+    assert_config_usage(|config| config.window = Some(0), "window");
+    assert_config_usage(
+        |config| {
+            config.window = Some(10);
+            config.hop = Some(0);
+        },
+        "hop",
+    );
+    assert_config_usage(|config| config.hop = Some(5), "hop");
+    assert_config_usage(|config| config.lags = [0, 1], "lags");
+    assert_config_usage(|config| config.surrogates = 0, "surrogates");
+    assert_config_usage(|config| config.source = " ".to_string(), "source");
+    assert_config_usage(|config| config.target = " ".to_string(), "target");
 }
 
 #[test]
 fn estimator_parity_holds_for_asymmetric_lags() {
     let x: Vec<i32> = (0..200).map(|i| i % 4).collect();
-    let y: Vec<i32> = (0..200)
+    let y: Vec<i32> = (0..200usize)
         .map(|i| {
-            if i == 0 || i % 5 == 0 {
-                0
-            } else {
-                (x[i - 1] + 1) % 4
-            }
+            let prev = x[i.saturating_sub(1)];
+            let coupled = (prev + 1) % 4;
+            let indicator = i32::from(i == 0 || i % 5 == 0);
+            coupled * (1 - indicator)
         })
         .collect();
     assert_estimator_parity(&x, &y, [2, 3]);
@@ -225,4 +212,122 @@ fn file_sniffed_csv_and_jsonl_produce_equal_tables() {
     let csv_table = read_table(csv.path(), &columns).expect("read csv");
     let jsonl_table = read_table(jsonl.path(), &columns).expect("read jsonl");
     assert_eq!(csv_table, jsonl_table);
+}
+
+#[test]
+fn rolling_windows_follow_window_iter_and_bh_q_values() {
+    let input = Table::from([
+        (
+            "X".to_string(),
+            Column::Discrete(vec![
+                0, 0, 1, 2, 3, 1, 1, 2, 2, 1, 0, 3, 2, 3, 3, 0, 1, 0, 1, 0, 3, 1, 3, 0,
+            ]),
+        ),
+        (
+            "Y".to_string(),
+            Column::Discrete(vec![
+                2, 1, 1, 2, 3, 1, 2, 2, 3, 3, 3, 1, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0,
+            ]),
+        ),
+    ]);
+    let mut config = base_config();
+    config.window = Some(8);
+    config.hop = Some(7);
+    config.surrogates = 9;
+    let report = analyze(&input, &config).expect("rolling analyze");
+    assert_eq!(
+        report.rows.iter().map(|row| row.window).collect::<Vec<_>>(),
+        vec![
+            WindowBounds { start: 0, end: 8 },
+            WindowBounds { start: 7, end: 15 },
+            WindowBounds { start: 14, end: 22 },
+        ]
+    );
+    let p_values: Vec<f64> = report.rows.iter().map(|row| row.p_value).collect();
+    assert_eq!(p_values, vec![0.2, 0.7, 1.0]);
+    let q_values: Vec<f64> = report.rows.iter().map(|row| row.q_value).collect();
+    assert_eq!(q_values, vec![0.6000000000000001, 1.0, 1.0]);
+    assert!(
+        p_values
+            .iter()
+            .all(|p| p.is_finite() && *p > 0.0 && *p <= 1.0)
+    );
+    assert!(report.rows.iter().all(|row| row.seed == 7));
+    assert!(
+        report
+            .rows
+            .iter()
+            .all(|row| row.window.end - row.window.start == 8)
+    );
+}
+
+#[test]
+fn window_longer_than_series_is_a_data_error() {
+    let input = Table::from([
+        (
+            "X".to_string(),
+            Column::Discrete((0..10).map(|i| i % 4).collect()),
+        ),
+        (
+            "Y".to_string(),
+            Column::Discrete((0..10).map(|i| (i + 1) % 4).collect()),
+        ),
+    ]);
+    let mut config = base_config();
+    config.window = Some(11);
+    let message = expect_data(analyze(&input, &config));
+    assert!(message.contains("window"), "{message}");
+}
+
+fn continuous_input(length: usize) -> Table {
+    let (source, target) = common::continuous_data(length);
+    Table::from([
+        ("X".to_string(), Column::Continuous(source)),
+        ("Y".to_string(), Column::Continuous(target)),
+    ])
+}
+
+fn assert_continuous_row(estimator: Estimator) {
+    let input = continuous_input(32);
+    let mut config = base_config();
+    config.estimator = estimator;
+    config.surrogates = 3;
+    let first = analyze(&input, &config).expect("continuous analyze");
+    let second = analyze(&input, &config).expect("repeat continuous analyze");
+    assert_eq!(first, second);
+    assert_eq!(first.rows.len(), 1);
+    let row = &first.rows[0];
+    assert_eq!(row.estimator, estimator);
+    assert_eq!(row.window, WindowBounds { start: 0, end: 32 });
+    assert!(row.estimate.is_finite());
+    assert!(row.p_value.is_finite() && row.p_value > 0.0 && row.p_value <= 1.0);
+    assert!(row.q_value.is_finite() && row.q_value > 0.0 && row.q_value <= 1.0);
+}
+
+#[test]
+fn continuous_estimators_produce_numeric_rows() {
+    assert_continuous_row(Estimator::Ordinal);
+    assert_continuous_row(Estimator::Kernel);
+    assert_continuous_row(Estimator::Ksg);
+}
+
+#[test]
+fn same_seed_discrete_analysis_is_deterministic() {
+    let input = Table::from([
+        (
+            "X".to_string(),
+            Column::Discrete((0..40).map(|i| (i * 3 + 1) % 4).collect()),
+        ),
+        (
+            "Y".to_string(),
+            Column::Discrete((0..40).map(|i| (i * 5 + 2) % 4).collect()),
+        ),
+    ]);
+    let mut config = base_config();
+    config.window = Some(16);
+    config.hop = Some(8);
+    config.surrogates = 9;
+    let first = analyze(&input, &config).expect("first analyze");
+    let second = analyze(&input, &config).expect("second analyze");
+    assert_eq!(first, second);
 }

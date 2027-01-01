@@ -37,6 +37,9 @@
 !/src/stats/
 !/src/stats/README.md
 !/src/stats/mod.rs
+!/src/window/
+!/src/window/README.md
+!/src/window/mod.rs
 !/tests/
 !/tests/common/
 !/tests/common/mod.rs
@@ -50,3 +53,11 @@
 !/tests/schema.rs
 !/tests/stats.rs
 !/tests/surrogate.rs
+!/tests/estimators.rs
+!/tests/iaaft.rs
+!/tests/table.rs
+!/tests/window.rs
+!/benches/
+!/benches/README.md
+!/benches/bench.sh
+!/benches/baseline.json

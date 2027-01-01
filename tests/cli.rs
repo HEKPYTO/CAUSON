@@ -13,22 +13,15 @@ fn parse_config(args: &[&str]) -> Config {
     }
 }
 
-fn run(args: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_causon"))
-        .args(args)
-        .output()
-        .expect("run causon")
-}
-
 fn assert_version_output(args: &[&str]) {
-    let version = run(args);
+    let version = common::run(args);
     assert_eq!(version.status.code(), Some(0));
     let stdout = String::from_utf8(version.stdout).expect("utf8 version");
     assert!(stdout.contains(env!("CARGO_PKG_VERSION")), "{stdout}");
 }
 
 fn assert_usage_exit(args: &[&str]) {
-    let output = run(args);
+    let output = common::run(args);
     assert_eq!(output.status.code(), Some(2), "args: {args:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.trim().is_empty(), "args: {args:?}");
@@ -44,7 +37,7 @@ fn assert_analyze_usage(extra: &[&str]) {
 fn assert_analyze_usage_contains(extra: &[&str], needle: &str) {
     let mut args = vec!["analyze", "input.csv", "--source", "X", "--target", "Y"];
     args.extend_from_slice(extra);
-    let output = run(&args);
+    let output = common::run(&args);
     assert_eq!(output.status.code(), Some(2), "args: {args:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(needle), "args: {args:?}: {stderr}");
@@ -53,10 +46,10 @@ fn assert_analyze_usage_contains(extra: &[&str], needle: &str) {
 
 #[test]
 fn analyze_help_lists_options_enums_defaults_and_disclaimer() {
-    let output = run(&["analyze", "--help"]);
+    let output = common::run(&["analyze", "--help"]);
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).expect("utf8 help");
-    for expected in [
+    let expected = [
         "--source",
         "--target",
         "--window",
@@ -77,6 +70,8 @@ fn analyze_help_lists_options_enums_defaults_and_disclaimer() {
         "--format",
         "jsonl",
         "table",
+        "--verbose",
+        "Print per-window timing to stderr",
         "Input data file",
         "Source column name",
         "Target column name",
@@ -93,22 +88,25 @@ fn analyze_help_lists_options_enums_defaults_and_disclaimer() {
         "default: 199",
         "default: 0.05",
         "default: jsonl",
+        "IAAFT",
         "circular-shift",
         "Benjamini-Hochberg",
         "FDR",
         "directed information",
         "not proof of causation",
-    ] {
-        assert!(
-            stdout.contains(expected),
-            "help missing {expected}:\n{stdout}"
-        );
-    }
+        "trailing",
+    ];
+    let missing: Vec<&str> = expected
+        .iter()
+        .copied()
+        .filter(|needle| !stdout.contains(needle))
+        .collect();
+    assert!(missing.is_empty(), "help missing {missing:?}:\n{stdout}");
 }
 
 #[test]
 fn top_level_help_and_version_exit_zero() {
-    let help = run(&["--help"]);
+    let help = common::run(&["--help"]);
     assert_eq!(help.status.code(), Some(0));
     let stdout = String::from_utf8(help.stdout).expect("utf8 help");
     assert!(stdout.contains("analyze"));
@@ -146,7 +144,7 @@ fn cli_defaults_map_to_config_defaults() {
 }
 
 #[test]
-fn window_only_defaults_hop_to_window() {
+fn window_only_leaves_hop_for_window_iter() {
     let config = parse_config(&[
         "causon",
         "analyze",
@@ -159,7 +157,7 @@ fn window_only_defaults_hop_to_window() {
         "500",
     ]);
     assert_eq!(config.window, Some(500));
-    assert_eq!(config.hop, Some(500));
+    assert_eq!(config.hop, None);
 }
 
 #[test]
@@ -308,12 +306,10 @@ fn missing_required_options_exit_two() {
 }
 
 fn run_analyze(path: &Path, extra: &[&str]) -> std::process::Output {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_causon"));
-    command
-        .arg("analyze")
-        .arg(path)
-        .args(["--source", "X", "--target", "Y"]);
-    command.args(extra).output().expect("run causon")
+    let path = path.to_string_lossy();
+    let mut args = vec!["analyze", path.as_ref(), "--source", "X", "--target", "Y"];
+    args.extend_from_slice(extra);
+    common::run(&args)
 }
 
 fn assert_error_exit(path: &Path, extra: &[&str], code: i32, needle: &str) {
@@ -357,22 +353,15 @@ fn jsonl_success_emits_schema_snapshot() {
 }
 
 #[test]
-fn unsupported_settings_exit_two_with_missing_or_malformed_input() {
+fn invalid_config_exits_two_before_opening_missing_or_malformed_input() {
     let missing =
         std::env::temp_dir().join(format!("causon-cli-{}-missing.csv", std::process::id()));
-    let malformed = TempFile::new("malformed-unsupported.jsonl", "{not json\n");
-    assert_usage_before_open(&missing, &["--estimator", "ordinal"]);
-    assert_usage_before_open(malformed.path(), &["--estimator", "ordinal"]);
-    assert_usage_before_open(&missing, &["--estimator", "kernel"]);
-    assert_usage_before_open(malformed.path(), &["--estimator", "kernel"]);
-    assert_usage_before_open(&missing, &["--estimator", "ksg"]);
-    assert_usage_before_open(malformed.path(), &["--estimator", "ksg"]);
-    assert_usage_before_open(&missing, &["--window", "10"]);
-    assert_usage_before_open(malformed.path(), &["--window", "10"]);
-    assert_usage_before_open(&missing, &["--window", "10", "--hop", "5"]);
-    assert_usage_before_open(malformed.path(), &["--window", "10", "--hop", "5"]);
-    assert_usage_before_open(&missing, &["--format", "table"]);
-    assert_usage_before_open(malformed.path(), &["--format", "table"]);
+    let malformed = TempFile::new("malformed-config.jsonl", "{not json\n");
+    assert_usage_before_open(&missing, &["--alpha", "1.5"]);
+    assert_usage_before_open(malformed.path(), &["--window", "0"]);
+    assert_usage_before_open(&missing, &["--hop", "10"]);
+    assert_usage_before_open(malformed.path(), &["--surrogates", "0"]);
+    assert_usage_before_open(&missing, &["--lags", "0,1"]);
 }
 
 #[test]
@@ -394,4 +383,140 @@ fn malformed_inputs_exit_one_without_panic() {
         std::process::id()
     ));
     assert_error_exit(&missing, &[], 1, "io error");
+}
+
+#[test]
+fn discrete_rejects_continuous_values_as_data_error() {
+    let file = TempFile::new(
+        "continuous-values.jsonl",
+        "{\"X\":1.5,\"Y\":2.0}\n{\"X\":2.5,\"Y\":3.0}\n",
+    );
+    assert_error_exit(file.path(), &[], 1, "data error");
+}
+
+#[test]
+fn rolling_window_jsonl_snapshot_matches_bounds() {
+    let file = TempFile::new(
+        "rolling.csv",
+        "X,Y\n0,1\n1,2\n2,3\n3,0\n0,0\n1,0\n2,0\n3,0\n0,0\n1,3\n2,2\n3,1\n",
+    );
+    let output = run_analyze(
+        file.path(),
+        &[
+            "--window",
+            "4",
+            "--hop",
+            "4",
+            "--surrogates",
+            "19",
+            "--seed",
+            "7",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let expected = "\
+{\"v\":1,\"window\":{\"start\":0,\"end\":4},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":19,\"seed\":7,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":1.0,\"q_value\":1.0}\n\
+{\"v\":1,\"window\":{\"start\":4,\"end\":8},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":19,\"seed\":7,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":1.0,\"q_value\":1.0}\n\
+{\"v\":1,\"window\":{\"start\":8,\"end\":12},\"source\":\"X\",\"target\":\"Y\",\"measure\":\"transfer_entropy\",\"estimator\":\"discrete\",\"lags\":[1,1],\"surrogates\":19,\"seed\":7,\"alpha\":0.05,\"estimate\":0.0,\"p_value\":1.0,\"q_value\":1.0}\n";
+    assert_eq!(stdout, expected);
+}
+
+#[test]
+fn table_format_emits_exact_header_and_rows() {
+    let file = TempFile::new(
+        "table.csv",
+        "X,Y\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n",
+    );
+    let output = run_analyze(
+        file.path(),
+        &[
+            "--window", "4", "--hop", "4", "--seed", "7", "--format", "table",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let expected = format!(
+        "{}\
+0\t4\tX\tY\ttransfer_entropy\tdiscrete\t1,1\t199\t7\t0.05\t0\t1\t1\n\
+4\t8\tX\tY\ttransfer_entropy\tdiscrete\t1,1\t199\t7\t0.05\t0\t1\t1\n\
+8\t12\tX\tY\ttransfer_entropy\tdiscrete\t1,1\t199\t7\t0.05\t0\t1\t1\n",
+        "window_start\twindow_end\tsource\ttarget\tmeasure\testimator\tlags\tsurrogates\tseed\talpha\testimate\tp_value\tq_value\n"
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("utf8 stdout"),
+        expected
+    );
+}
+
+#[test]
+fn verbose_prints_window_timing_to_stderr_and_keeps_stdout_identical() {
+    let file = TempFile::new(
+        "verbose.csv",
+        "X,Y\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n0,1\n",
+    );
+    let plain = run_analyze(file.path(), &["--window", "4", "--hop", "4", "--seed", "7"]);
+    let verbose = run_analyze(
+        file.path(),
+        &["--window", "4", "--hop", "4", "--seed", "7", "--verbose"],
+    );
+    assert_eq!(plain.status.code(), Some(0));
+    assert_eq!(verbose.status.code(), Some(0));
+    assert!(plain.stderr.is_empty());
+    assert_eq!(plain.stdout, verbose.stdout);
+    let stderr = String::from_utf8(verbose.stderr).expect("utf8 stderr");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("window ") && line.ends_with('s'))
+    );
+    assert!(lines[0].starts_with("window 0..4: "));
+    assert!(lines[1].starts_with("window 4..8: "));
+    assert!(lines[2].starts_with("window 8..12: "));
+}
+
+fn assert_continuous_cli(estimator: &str, path: &str) {
+    let output = common::run(&[
+        "analyze",
+        path,
+        "--source",
+        "X",
+        "--target",
+        "Y",
+        "--estimator",
+        estimator,
+        "--surrogates",
+        "1",
+        "--seed",
+        "7",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "estimator {estimator}");
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let value: serde_json::Value = serde_json::from_str(stdout.trim()).expect("json row");
+    assert_eq!(value["v"], 1);
+    assert_eq!(value["estimator"], estimator);
+    assert!(value["estimate"].as_f64().is_some_and(f64::is_finite));
+    assert!(
+        value["p_value"]
+            .as_f64()
+            .is_some_and(|p| p > 0.0 && p <= 1.0)
+    );
+    assert!(
+        value["q_value"]
+            .as_f64()
+            .is_some_and(|q| q > 0.0 && q <= 1.0)
+    );
+}
+
+#[test]
+fn continuous_estimators_run_from_cli() {
+    let file = TempFile::new("continuous-cli.csv", &common::continuous_csv(24));
+    let path = file.path().to_string_lossy().into_owned();
+    assert_continuous_cli("ordinal", &path);
+    assert_continuous_cli("kernel", &path);
+    assert_continuous_cli("ksg", &path);
 }
