@@ -37,11 +37,13 @@ Typed errors for `causon`, their display format, and exit code mapping. Implemen
 `CausonError::Usage` with exit code `2` comes from:
 
 - `AnalyzeArgs::into_config` when `--lags` has invalid syntax or a wrong number of parts.
-- `Config::validate` when `source` or `target` is empty or whitespace-only, `alpha` is non-finite or outside `(0, 1)`, `window` or `hop` is `Some(0)`, `hop` is set without `window`, either lag is zero, or `surrogates` is zero.
+- `Config::validate` when `source` or `target` is empty or whitespace-only, `alpha` is non-finite or outside `(0, 1)`, `window` or `hop` is `Some(0)`, `hop` is set without `window`, either lag is zero, `estimator` is `Kernel` with either lag above 8, `surrogates` is zero or above `MAX_SURROGATES` (1,000,000), or `format` is `Table` and `source` or `target` contains tab, carriage return, or newline.
+
+`MAX_SURROGATES` (`1,000,000`) is public and re-exported from the crate root.
 
 `Cli::run` calls `AnalyzeArgs::into_config`, which calls `Config::validate`, before opening the input file; `analyze` validates again after reading the `Table`. The CLI writes `usage error: <message>` to stderr and emits no stdout. In the CLI, argument parsing also rejects missing required options, unknown flags, and invalid numeric or enum arguments before configuration validation. Argument parsing exits `2` and prints a usage message to stderr.
 
-`--window 0`, `--hop 0`, `--hop` without `--window`, `--surrogates 0`, zero lag values, empty or whitespace-only `--source` and `--target`, and non-finite or out-of-range `--alpha` exit `2` before the input file is opened.
+`--window 0`, `--hop 0`, `--hop` without `--window`, `--surrogates 0`, surrogate counts above 1,000,000, zero lag values, kernel lags outside 1 through 8, empty or whitespace-only `--source` and `--target`, table-format column names with tab, carriage return, or newline, and non-finite or out-of-range `--alpha` exit `2` before the input file is opened.
 
 ## Data and I/O errors
 
@@ -49,14 +51,14 @@ Typed errors for `causon`, their display format, and exit code mapping. Implemen
 
 `Data` errors with exit code `1` cover:
 
-- Input format and parsing failures from [input/README.md](../input/README.md): empty input, malformed CSV or JSONL content, empty, duplicate, or non-UTF-8 CSV headers, missing selected columns, wrong CSV field counts, blank JSONL lines, non-object JSONL lines, missing or null selected keys, wrong JSON value types, invalid selected values, non-finite continuous values, invalid UTF-8 in CSV headers or selected values, and invalid UTF-8 JSONL lines.
+- Input format and parsing failures from [input/README.md](../input/README.md): empty input, malformed CSV or JSONL content, empty, duplicate, or non-UTF-8 CSV headers, blank CSV lines outside quoted fields, duplicate top-level JSONL keys, missing selected columns, wrong CSV field counts, blank JSONL lines, non-object JSONL lines, missing or null selected keys, wrong JSON value types, invalid selected values, non-finite continuous values, invalid UTF-8 in CSV headers or selected values, and invalid UTF-8 JSONL lines.
 - Column checks in `analyze`: missing, wrong-kind, empty, or mismatched-length selected columns.
 - Window iteration in [window/README.md](../window/README.md): `WindowIter::new` rejects zero window, zero hop, and hop without window. `analyze` returns `Data` when no complete window exists, including when the window is longer than the series. Window iteration is overflow-safe.
-- Estimation in [estimate/README.md](../estimate/README.md): a series too short for the selected estimator and lags, and a non-finite observed estimate.
+- Estimation in [estimate/README.md](../estimate/README.md): a series too short for the selected estimator and lags, kernel lags outside 1 through 8 in a direct adapter call, and a non-finite observed estimate. KSG returns 0.0 for constant source or target columns after the length guard.
 - Surrogates in [surrogate/README.md](../surrogate/README.md): `circular_shift_indices` rejects `len < 2`, `block_shuffle` rejects `block_len == 0`, and `iaaft_surrogate` rejects empty input or non-finite input values. A non-finite surrogate estimate during `analyze` returns `Data`.
 - Statistics in [stats/README.md](../stats/README.md): `empirical_p_value` rejects `surrogates == 0` and `exceedances > surrogates`. `benjamini_hochberg` rejects any p-value that is non-finite or outside `(0, 1]`.
 
-CLI configuration errors for zero window or hop and hop without window exit `2` before the input file is opened. Runtime data checks, including no complete window and a window longer than the series, exit `1`.
+CLI configuration errors, including zero window or hop, hop without window, kernel lags above 8, surrogates outside 1 through 1,000,000, and table column names with tab, carriage return, or newline, exit `2` before the input file is opened. Runtime data checks, including no complete window and a window longer than the series, exit `1`.
 
 ## Examples
 

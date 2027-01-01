@@ -23,6 +23,70 @@ fn assert_jsonl_rejects(content: &str, kind: ColumnKind, needles: &[&str]) {
     );
 }
 
+fn assert_csv_blank_rejected(name: &str, content: &str, line: &str) {
+    let file = TempFile::new(name, content);
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(
+        message.contains(&file.path().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains(line), "{message}");
+    assert!(message.contains("blank"), "{message}");
+}
+
+#[cfg(unix)]
+struct FifoPath {
+    path: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl FifoPath {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("causon-fifo-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let status = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo failed");
+        Self { path }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FifoPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(unix)]
+fn read_fifo(
+    name: &str,
+    content: &str,
+    columns: &[(&str, ColumnKind)],
+) -> Result<Table, CausonError> {
+    let fifo = FifoPath::new(name);
+    let writer_path = fifo.path().to_path_buf();
+    let writer_content = content.to_string();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&writer_path)
+            .expect("open fifo writer");
+        file.write_all(writer_content.as_bytes())
+            .expect("write fifo");
+    });
+    let result = read_table(fifo.path(), columns);
+    writer.join().expect("join fifo writer");
+    result
+}
+
 #[test]
 fn csv_reads_selected_discrete_and_continuous_columns() {
     let file = TempFile::new(
@@ -86,6 +150,150 @@ fn csv_handles_utf8_bom() {
     .expect("read table");
     assert_eq!(table.get("X"), Some(&Column::Discrete(vec![1])));
     assert_eq!(table.get("Y"), Some(&Column::Discrete(vec![2])));
+}
+
+#[test]
+fn csv_rejects_leading_blank_line() {
+    assert_csv_blank_rejected("leading-blank.csv", "\nX\n1\n", "line 1");
+}
+
+#[test]
+fn csv_rejects_interior_blank_line() {
+    assert_csv_blank_rejected("interior-blank.csv", "X\n1\n\n2\n", "line 3");
+}
+
+#[test]
+fn csv_rejects_trailing_blank_line() {
+    assert_csv_blank_rejected("trailing-blank.csv", "X\n1\n\n", "line 3");
+}
+
+#[test]
+fn csv_rejects_crlf_blank_line_at_correct_line() {
+    assert_csv_blank_rejected("crlf-blank.csv", "X\r\n1\r\n\r\n", "line 3");
+}
+
+#[test]
+fn csv_rejects_leading_crlf_blank_line() {
+    assert_csv_blank_rejected("leading-crlf-blank.csv", "\r\nX\n1\n", "line 1");
+}
+
+#[test]
+fn csv_rejects_large_leading_newline_runs() {
+    let lines = format!("{}X\n1\n", "\n".repeat(65_536));
+    assert_csv_blank_rejected("large-leading-newlines.csv", &lines, "line 1");
+    let crlf = format!("{}X\n1\n", "\r\n".repeat(65_536));
+    assert_csv_blank_rejected("large-leading-crlf.csv", &crlf, "line 1");
+}
+
+#[test]
+fn csv_replays_whitespace_prefix_before_header() {
+    let file = TempFile::new("whitespace-prefix-header.csv", "\t  \t X\n1\n");
+    let table = read_table(file.path(), &[("\t  \t X", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("\t  \t X"), Some(&Column::Discrete(vec![1])));
+}
+
+#[test]
+fn csv_allows_quoted_multiline_field_with_blank_line() {
+    let file = TempFile::new(
+        "quoted-blank.csv",
+        "X,note\n1,\"line one\n\nline three\"\n2,\"tail\n\"\n",
+    );
+    let table = read_table(file.path(), &[("X", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("X"), Some(&Column::Discrete(vec![1, 2])));
+}
+
+#[test]
+fn csv_allows_quoted_escaped_quotes_with_blank_line() {
+    let file = TempFile::new(
+        "quoted-escaped-blank.csv",
+        "X,note\n1,\"a\"\"b\n\nc\"\n2,plain\n",
+    );
+    let table = read_table(file.path(), &[("X", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("X"), Some(&Column::Discrete(vec![1, 2])));
+}
+
+#[test]
+fn csv_allows_single_trailing_newline() {
+    let with_newline = TempFile::new("trailing-newline.csv", "X\n1\n");
+    let table =
+        read_table(with_newline.path(), &[("X", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("X"), Some(&Column::Discrete(vec![1])));
+
+    let without_newline = TempFile::new("no-trailing-newline.csv", "X\n1");
+    let table =
+        read_table(without_newline.path(), &[("X", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("X"), Some(&Column::Discrete(vec![1])));
+}
+
+#[test]
+fn jsonl_handles_utf8_bom() {
+    let file = TempFile::new("bom.jsonl", "\u{feff}{\"X\":1}\n{\"X\":2}\n");
+    let table = read_table(file.path(), &[("X", ColumnKind::Discrete)]).expect("read table");
+    assert_eq!(table.get("X"), Some(&Column::Discrete(vec![1, 2])));
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_fifo_csv_and_jsonl_inputs_are_readable() {
+    let csv = read_fifo(
+        "csv",
+        "X,Y\n1,0.5\n2,1.5\n",
+        &[("X", ColumnKind::Discrete), ("Y", ColumnKind::Continuous)],
+    )
+    .expect("read csv fifo");
+    assert_eq!(csv.get("X"), Some(&Column::Discrete(vec![1, 2])));
+    assert_eq!(csv.get("Y"), Some(&Column::Continuous(vec![0.5, 1.5])));
+
+    let jsonl = read_fifo(
+        "jsonl",
+        "{\"X\":1,\"Y\":0.5}\n{\"X\":2,\"Y\":1.5}\n",
+        &[("X", ColumnKind::Discrete), ("Y", ColumnKind::Continuous)],
+    )
+    .expect("read jsonl fifo");
+    assert_eq!(jsonl.get("X"), Some(&Column::Discrete(vec![1, 2])));
+    assert_eq!(jsonl.get("Y"), Some(&Column::Continuous(vec![0.5, 1.5])));
+}
+
+#[test]
+fn jsonl_rejects_duplicate_selected_key() {
+    let file = TempFile::new("jsonl-duplicate-selected.jsonl", "{\"X\":1,\"X\":2}\n");
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(
+        message.contains(&file.path().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("line 1"), "{message}");
+    assert!(message.contains("duplicate"), "{message}");
+    assert!(message.contains("X"), "{message}");
+}
+
+#[test]
+fn jsonl_rejects_duplicate_unselected_key() {
+    let file = TempFile::new(
+        "jsonl-duplicate-unselected.jsonl",
+        "{\"X\":1}\n{\"X\":2,\"extra\":1,\"extra\":2}\n",
+    );
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(
+        message.contains(&file.path().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("line 2"), "{message}");
+    assert!(message.contains("duplicate"), "{message}");
+    assert!(message.contains("extra"), "{message}");
+}
+
+#[test]
+fn jsonl_rejects_escaped_equivalent_duplicate_key() {
+    let file = TempFile::new("jsonl-duplicate-escaped.jsonl", "{\"X\":1,\"\\u0058\":2}\n");
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(
+        message.contains(&file.path().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("line 1"), "{message}");
+    assert!(message.contains("duplicate"), "{message}");
+    assert!(message.contains("X"), "{message}");
 }
 
 #[test]
@@ -286,6 +494,15 @@ fn jsonl_rejects_blank_lines_with_line_context() {
         "{message}"
     );
     assert!(message.contains("line 2"), "{message}");
+    assert!(message.contains("blank"), "{message}");
+}
+
+#[test]
+fn jsonl_rejects_large_leading_newline_run() {
+    let content = format!("{}{{\"X\":1}}\n", "\n".repeat(65_536));
+    let file = TempFile::new("large-leading-blank.jsonl", &content);
+    let message = expect_data(read_table(file.path(), &[("X", ColumnKind::Discrete)]));
+    assert!(message.contains("line 1"), "{message}");
     assert!(message.contains("blank"), "{message}");
 }
 

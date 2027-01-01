@@ -24,7 +24,9 @@ Window result records and deterministic JSONL and TSV serialization. Implemented
 
 `window` has fields `start` and `end`. Bounds are half-open: a window covers observation indices `start..end`. For full-series analysis, `window` is `{"start":0,"end":n}` where `n` is the selected column length. Rolling analysis emits one row per complete window in increasing start order and omits trailing incomplete windows. A window longer than the series is a data error. Valid reports satisfy `window.end > window.start`. JSON Schema cannot express that inequality or exclude non-finite numbers.
 
-`lags` records the configured source and target history lag pair for every estimator. For `ksg`, the estimator ignores configured lags, history, and step. Output records the configured lags and shows no lag sensitivity.
+`lags` records the configured source and target history lag pair for every estimator. Kernel applies configured lags for values 1 through 8. For `ksg`, the estimator ignores configured lags, history, and step. Output records the configured lags and shows no lag sensitivity.
+
+The schema constrains `surrogates` to `>= 1`; `Config::validate` further limits it to 1,000,000 inclusive (`MAX_SURROGATES`).
 
 ## Numeric p and q values
 
@@ -37,7 +39,7 @@ See [stats/README.md](../stats/README.md) for the adjustment formula and example
 
 ## JSONL
 
-`Report::to_jsonl()` produces one compact JSON object per line in the field order above. Non-empty output ends with a newline. An empty report serializes to an empty string.
+`Report::to_jsonl()` produces one compact JSON object per line in the field order above. Non-empty output ends with a newline. An empty report serializes to an empty string. Column names containing tab, carriage return, or newline are escaped in JSON strings.
 
 Schema `v:1` example with numeric `p_value` and `q_value`:
 
@@ -57,6 +59,7 @@ window_start	window_end	source	target	measure	estimator	lags	surrogates	seed	alp
 - `lags` use `L,K` format.
 - `estimator` is lowercase.
 - Numeric fields use `Display` formatting. `f64` values use the standard `f64` `Display` implementation.
+- Table format requires source and target column names without tab, carriage return, or newline; `Config::validate` returns a usage error otherwise.
 - The header and every data row end with a trailing newline.
 
 Example output for a 12-row input where every `X` value is `0` and every `Y` value is `1`, analyzed with `--window 4 --hop 4 --seed 7 --format table`:

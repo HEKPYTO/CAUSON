@@ -3,6 +3,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CausonError;
 
+pub const MAX_SURROGATES: usize = 1_000_000;
+pub(crate) const MAX_KERNEL_LAG: usize = 8;
+
+fn table_name_has_tab_or_newline(name: &str) -> bool {
+    name.bytes()
+        .any(|byte| matches!(byte, b'\t' | b'\r' | b'\n'))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Estimator {
@@ -70,9 +78,35 @@ impl Config {
                 "lags must be positive integers".to_string(),
             ));
         }
+        if self.estimator == Estimator::Kernel
+            && (self.lags[0] > MAX_KERNEL_LAG || self.lags[1] > MAX_KERNEL_LAG)
+        {
+            return Err(CausonError::Usage(
+                "kernel lags must be between 1 and 8".to_string(),
+            ));
+        }
+        if self.format == OutputFormat::Table {
+            if table_name_has_tab_or_newline(&self.source) {
+                return Err(CausonError::Usage(
+                    "source column must not contain tab, carriage return, or newline in table format"
+                        .to_string(),
+                ));
+            }
+            if table_name_has_tab_or_newline(&self.target) {
+                return Err(CausonError::Usage(
+                    "target column must not contain tab, carriage return, or newline in table format"
+                        .to_string(),
+                ));
+            }
+        }
         if self.surrogates == 0 {
             return Err(CausonError::Usage(
                 "surrogates must be greater than zero".to_string(),
+            ));
+        }
+        if self.surrogates > MAX_SURROGATES {
+            return Err(CausonError::Usage(
+                "surrogates must not exceed 1000000".to_string(),
             ));
         }
         Ok(())

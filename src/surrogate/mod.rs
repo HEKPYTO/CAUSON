@@ -6,21 +6,26 @@ use rustfft::num_complex::Complex;
 
 use crate::error::CausonError;
 
-pub fn circular_shift_indices(
+pub(crate) fn circular_shift_offsets(
     len: usize,
     count: usize,
     seed: u64,
-) -> Result<Vec<usize>, CausonError> {
+) -> Result<impl Iterator<Item = usize>, CausonError> {
     if len < 2 {
         return Err(CausonError::Data(
             "circular shift requires series length of at least 2".to_string(),
         ));
     }
-    if count == 0 {
-        return Ok(Vec::new());
-    }
     let mut rng = StdRng::seed_from_u64(seed);
-    Ok((0..count).map(|_| rng.gen_range(1..len)).collect())
+    Ok((0..count).map(move |_| rng.gen_range(1..len)))
+}
+
+pub fn circular_shift_indices(
+    len: usize,
+    count: usize,
+    seed: u64,
+) -> Result<Vec<usize>, CausonError> {
+    Ok(circular_shift_offsets(len, count, seed)?.collect())
 }
 
 pub fn circular_shift(values: &[i32], shift: usize) -> Vec<i32> {
@@ -136,4 +141,47 @@ pub fn iaaft_surrogate(values: &[f64], seed: u64) -> Result<Vec<f64>, CausonErro
         }
     }
     Ok(mapped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_offsets_match_golden_draw_vectors() {
+        let first: Vec<usize> = circular_shift_offsets(8, 5, 7)
+            .expect("first offsets")
+            .collect();
+        let second: Vec<usize> = circular_shift_offsets(3, 9, 42)
+            .expect("second offsets")
+            .collect();
+        let third: Vec<usize> = circular_shift_offsets(16, 5, 7)
+            .expect("third offsets")
+            .collect();
+        assert_eq!(first, vec![1, 3, 4, 7, 2]);
+        assert_eq!(second, vec![2, 2, 2, 1, 2, 1, 1, 2, 1]);
+        assert_eq!(third, vec![1, 5, 3, 9, 5]);
+    }
+
+    #[test]
+    fn shift_offsets_lazy_iterator_consumes_in_order_and_range() {
+        let mut offsets = circular_shift_offsets(5, 4, 99).expect("lazy offsets");
+        assert_eq!(offsets.next(), Some(4));
+        assert_eq!(offsets.next(), Some(2));
+        assert_eq!(offsets.next(), Some(4));
+        assert_eq!(offsets.next(), Some(1));
+        assert_eq!(offsets.next(), None);
+
+        let collected: Vec<usize> = circular_shift_offsets(5, 4, 99)
+            .expect("collected offsets")
+            .collect();
+        assert_eq!(collected, vec![4, 2, 4, 1]);
+        assert_eq!(collected.len(), 4);
+        assert!(collected.iter().all(|&offset| (1..5).contains(&offset)));
+
+        let repeat: Vec<usize> = circular_shift_offsets(5, 4, 99)
+            .expect("repeat offsets")
+            .collect();
+        assert_eq!(collected, repeat);
+    }
 }

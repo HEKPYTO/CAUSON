@@ -8,10 +8,10 @@ Causon is a CPU-only Rust CLI and library for directed information analysis of s
 
 ## What it does
 
-- Reads CSV with a header row or JSONL objects, detected from the first non-whitespace byte.
+- Reads CSV with a header row or JSONL objects, stripping an optional UTF-8 BOM before format detection. Supports non-seekable paths such as FIFOs and `/dev/stdin`.
 - Computes transfer entropy with `discrete`, `ordinal`, `kernel`, or `ksg` estimators.
 - Evaluates one full-series window by default or rolling windows with `--window` and optional `--hop`, which defaults to the window length.
-- Generates seeded circular-shift or IAAFT surrogates and reports empirical p-values with Benjamini-Hochberg q-values across rows.
+- Generates seeded circular-shift or IAAFT surrogates with counts from 1 to 1,000,000 and reports empirical p-values with Benjamini-Hochberg q-values across rows.
 - Writes JSONL schema `v:1` or deterministic TSV with `--format table`, and optional per-window timing to stderr with `--verbose`.
 - Produces byte-identical output for the same input, options, and seed.
 
@@ -45,13 +45,17 @@ cargo build --release --locked
 
 Exit codes are `0` for success, `1` for data or I/O errors, and `2` for usage errors.
 
+Prebuilt release archives bundle `./causon` and `man/causon.1`. Extract an archive for your target, then run `./causon analyze ...` from the extracted directory or read the page with `man -l man/causon.1`. The source build above remains the development quick start.
+
 ## Trust and limits
 
 Analysis assumes a stationary series and does not test stationarity or establish a causal mechanism.
 
-- Estimator settings other than lags are fixed. Ordinal uses order 3, step 1, and stable embedding. Kernel uses a box kernel, bandwidth 1.0, and step 1, so results depend on series scale. KSG uses k=3 and noise 0.0 through `infomeasure 0.7.0`.
-- KSG ignores configured lags, history, and step. Output rows record the configured lags without lag sensitivity.
-- Surrogate p-values use `(1 + count(surrogate >= observed)) / (surrogates + 1)`. Constant series produce identical surrogates for any seed.
+- Estimator settings other than lags are fixed. Discrete, ordinal, and kernel apply configured lags. Ordinal uses order 3, step 1, and stable embedding. Kernel uses a box kernel, bandwidth 1.0, and step 1, so results depend on series scale; kernel lags must each be 1 through 8, and larger values are a usage error. KSG uses k=3 and noise 0.0 through `infomeasure 0.7.0`.
+- KSG ignores configured lags, history, and step. Output rows record the configured lags without lag sensitivity. A constant source or target column returns `0.0` after the length check. With noise 0.0, quantized or repeated values can create distance ties that KSG does not resolve.
+- Surrogate counts must be between 1 and 1,000,000 inclusive. Surrogate p-values use `(1 + count(surrogate >= observed)) / (surrogates + 1)`. Constant series produce identical surrogates for any seed.
+- `--format table` rejects tab, carriage return, or newline in source or target names with a usage error before input open. JSONL permits these names and escapes them.
+- CSV blank lines outside quoted fields and JSONL blank lines are data errors. Duplicate top-level keys in a JSONL object are data errors.
 - Rolling windows are half-open `[start, end)`. Trailing incomplete windows are dropped. A window longer than the series is a data error.
 - JSON Schema cannot express `window.end > window.start` or reject non-finite numbers. The CLI and window iterator enforce both.
 - Peak RSS stays at or below 131072 KiB (128 MiB) for the two 1,000,000-sample discrete cases. See [benches/README.md](benches/README.md).
@@ -73,7 +77,7 @@ Benchmark hardware, methodology, measured results, reproduction commands, regres
 
 ## Development
 
-The test suite has 128 tests. Run the development checks from the repository root:
+Run the development checks from the repository root:
 
 ```bash
 cargo build --locked --all-targets
@@ -85,17 +89,19 @@ cargo build --release --locked
 bash benches/bench.sh --check
 ```
 
+CI runs these checks with Rust 1.101.0 and runs a separate MSRV check on Rust 1.92.0.
+
 ## Packaging and release
 
-`scripts/release.sh <target>` builds a locked release for `x86_64-unknown-linux-gnu` or `aarch64-apple-darwin` and writes three files under `dist/`:
+`scripts/release.sh <target>` builds a locked release for `x86_64-unknown-linux-gnu` and writes three files under `dist/`:
 
 - `causon-0.1.0-<target>.tar.gz`
 - `causon-0.1.0-<target>.spdx.json` (SPDX 2.3 SBOM)
 - `causon-0.1.0-<target>.SHA256SUMS`
 
-The archive contains the `causon` binary, supporting files, and an inner `SHA256SUMS` under `causon-0.1.0-<target>/`. Checksums use `sha256sum` or `shasum`. The script does not publish or upload artifacts.
+The archive contains the `causon` binary, `README.md`, `LICENSE`, the man page, completions, schema, 14 nested README files under their repository paths, and an inner `SHA256SUMS` under `causon-0.1.0-<target>/`. Checksums use `sha256sum` or `shasum`. The script does not publish or upload artifacts.
 
-`.github/workflows/release.yml` runs the script for tag `v0.1.0` or manual dispatch, builds `x86_64-unknown-linux-gnu` on `ubuntu-24.04` and `aarch64-apple-darwin` on `macos-15`, and uploads the three files as workflow artifacts. See [scripts/README.md](scripts/README.md) for prerequisites, package layout, and behavior.
+`.github/workflows/release.yml` runs the script for tag `v0.1.0` or manual dispatch with read-only permissions, pinned actions, and Rust 1.101.0. It builds `x86_64-unknown-linux-gnu` on `ubuntu-24.04`, then uploads the three files as workflow artifacts without creating a release. See [scripts/README.md](scripts/README.md) for prerequisites, package layout, and workflow details.
 
 ## Documentation
 

@@ -6,19 +6,21 @@ Seeded null generators for discrete and continuous analysis. Implemented in [`mo
 
 | Function | Used by | Role |
 | --- | --- | --- |
-| `circular_shift_indices(len, count, seed)` | `analyze` with `discrete` | Draws seeded nonzero offsets in `1..len` |
+| `circular_shift_indices(len, count, seed)` | Public helper; `analyze` uses the same sequence | Draws seeded nonzero offsets in `1..len` |
 | `circular_shift(values, shift)` | `analyze` with `discrete` | Left-rotates `i32` values by `shift % len` |
 | `block_shuffle(values, block_len, seed)` | Library use only | Shuffles contiguous blocks with `StdRng` seeded by `seed` |
 | `iaaft_surrogate(values, seed)` | `analyze` with `ordinal`, `kernel`, `ksg` | Generates a deterministic finite IAAFT surrogate preserving the sample multiset |
 
-`block_shuffle` is available in the public library and is not the default `analyze` null for any estimator.
+`block_shuffle` is available in the public library and is not the default `analyze` null for any estimator. `circular_shift_indices` remains public; discrete `analyze` consumes lazy shift offsets from the same `StdRng` draw sequence internally without changing RNG draw order.
 
 ## Seeding in analysis
 
 `analyze` assigns each window a zero-based index in emission order. The window base seed is `seed + window_index * 0x9E3779B97F4A7C15` using wrapping `u64` arithmetic. The first window therefore uses the configured `seed` unchanged. Report rows record the configured `seed`, not the per-window base seed.
 
-- `discrete`: calls `circular_shift_indices(window_len, surrogates, base_seed)` and uses the returned offsets in order.
+- `discrete`: consumes lazy shift offsets internally with the same `StdRng` draw sequence as `circular_shift_indices(window_len, surrogates, base_seed)` and uses them in offset order.
 - `ordinal`, `kernel`, and `ksg`: surrogate index `i` uses seed `splitmix64(base_seed ^ ((i + 1) * 0xBF58476D1CE4E5B9))` with wrapping arithmetic, passed to `iaaft_surrogate`. All three estimators use the same IAAFT null generator.
+
+Surrogate counts are limited to 1 through 1,000,000 inclusive by `Config::validate`. The public constant `MAX_SURROGATES` (`1_000_000`) is re-exported from the crate root. The functions in this module do not enforce that upper bound directly.
 
 ## Discrete circular shift
 
@@ -41,7 +43,7 @@ Examples:
 | `circular_shift(&[1, 2, 3, 4], 4)` | `[1, 2, 3, 4]` |
 | `circular_shift(&[], 3)` | `[]` |
 
-Default discrete `analyze` calls `circular_shift_indices` with the window length, configured surrogate count, and window base seed. It rotates the source relative to the fixed target, computes one surrogate estimate at a time, and counts estimates greater than or equal to the observed estimate. No surrogate series are stored together.
+Default discrete `analyze` consumes lazy circular-shift offsets internally with the same seeded sequence as `circular_shift_indices`. It rotates the source relative to the fixed target, computes one surrogate estimate at a time, and counts estimates greater than or equal to the observed estimate. No surrogate series are stored together.
 
 ## Continuous IAAFT surrogate
 

@@ -17,6 +17,8 @@ No argument defaults to `--check`.
 
 The release binary `target/release/causon`, GNU time at `/usr/bin/time`, and `taskset` from util-linux must exist. Missing prerequisites exit 1. `--check` exits 1 when `benches/baseline.json` is missing. An unknown mode or extra arguments exit 2.
 
+GitHub-hosted CI hardware differs from the baseline hardware in `benches/baseline.json`, so the CI `bench` job enforces the 128 MiB peak-RSS budget and skips throughput and RSS regression comparison. Full regression checks require hardware matching the baseline.
+
 ## Synthetic input
 
 Each generator uses a Park-Miller linear congruential generator, `state = state * 48271 % (2^31 - 1)`, with initial state 7 and two draws per sample. Discrete cases map draws to `0..3`. Continuous cases map draws into `[-1.0, 1.0]` with four decimal places. When the second draw modulo 100 is below 85, `Y` couples to the previous `X`: `(previous X + 1) mod 4` for discrete and the previous `X` value for continuous. Otherwise `Y` keeps its previous value for discrete and uses the current draw for continuous. No wall-clock seed or random device is used.
@@ -36,12 +38,12 @@ Lower elapsed time, lower peak RSS, and higher throughput are better. Bold marks
 
 | Case | Samples | Estimator | Surrogates | Window/hop | Elapsed s | Throughput samples/s | Peak RSS KiB | Losses |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `discrete_50000` | 50000 | `discrete` | 199 | none | 0.20 | 250000.00 | 6456 | none measured |
-| `discrete_1000000` | 1000000 | `discrete` | 199 | none | 4.66 | 214592.27 | 43452 | none measured |
-| `discrete_rolling_1000000` | 1000000 | `discrete` | 199 | 50000/50000 | **3.97** | **251889.17** | **13664** | none measured |
-| `ordinal_50000` | 50000 | `ordinal` | 19 | none | 11.24 | 4448.40 | 12152 | none measured |
-| `kernel_5000` | 5000 | `kernel` | 19 | none | 3.62 | 1381.22 | 9904 | bandwidth fixed 1.0 |
-| `ksg_5000` | 5000 | `ksg` | 19 | none | **1.17** | **4273.50** | **5856** | configured lags ignored by infomeasure |
+| `discrete_50000` | 50000 | `discrete` | 199 | none | 0.21 | 238095.24 | 6524 | none measured |
+| `discrete_1000000` | 1000000 | `discrete` | 199 | none | 5.07 | 197238.66 | 43636 | none measured |
+| `discrete_rolling_1000000` | 1000000 | `discrete` | 199 | 50000/50000 | **4.13** | **242130.75** | **13836** | none measured |
+| `ordinal_50000` | 50000 | `ordinal` | 19 | none | 11.55 | 4329.00 | 12512 | none measured |
+| `kernel_5000` | 5000 | `kernel` | 19 | none | 3.72 | 1344.09 | 10728 | bandwidth fixed 1.0 |
+| `ksg_5000` | 5000 | `ksg` | 19 | none | **1.20** | **4166.67** | **6224** | configured lags ignored by infomeasure |
 
 All continuous cases finish in under 30 s. Both 1,000,000-sample discrete cases stay under the 131072 KiB peak-RSS budget.
 

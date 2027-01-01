@@ -9,6 +9,7 @@ Crate root, module map, public API, configuration, and analysis flow for the `ca
 | Name | `causon` |
 | Version | `0.1.0` |
 | Edition | `2024` |
+| Minimum Rust | `1.92` |
 | License | Apache-2.0 |
 | Runtime | Rust only, CPU only |
 
@@ -18,7 +19,7 @@ Analysis assumes stationary series. Results report directed information, not pro
 
 | Module | Visibility | Responsibility | Reference |
 | --- | --- | --- | --- |
-| `config` | Public | `Config`, `Estimator`, `OutputFormat`, and validation rules | [config.rs](config.rs) |
+| `config` | Public | `Config`, `Estimator`, `OutputFormat`, `MAX_SURROGATES`, and validation rules | [config.rs](config.rs) |
 | `cli` | Public | `causon analyze` command definition, argument parsing, and output writing | [cli/README.md](cli/README.md) |
 | `error` | Public | `CausonError` variants, display format, and exit codes | [error/README.md](error/README.md) |
 | `input` | Public | CSV and JSONL readers, `Table`, `Column`, `ColumnKind`, and `read_table` | [input/README.md](input/README.md) |
@@ -50,6 +51,7 @@ Seeded random generation uses `StdRng`. Continuous surrogate seed mixing uses sp
 | `WindowBounds` | Struct | Half-open `start` and `end` indices |
 | `WindowResult` | Struct | One window record in schema `v:1` with numeric `p_value` and `q_value` |
 | `SCHEMA_VERSION` | Constant | Schema version `1` |
+| `MAX_SURROGATES` | Constant | Maximum surrogate count accepted by `Config::validate` (`1_000_000`) |
 | `window::WindowIter` | Iterator | Yields complete half-open `[start, end)` windows |
 | `surrogate::circular_shift_indices(len, count, seed)` | Function | Returns `count` seeded nonzero offsets in `1..len` |
 | `surrogate::circular_shift(values, shift)` | Function | Left-rotates `i32` values by `shift % len` |
@@ -58,7 +60,7 @@ Seeded random generation uses `StdRng`. Continuous surrogate seed mixing uses sp
 | `stats::empirical_p_value(exceedances, surrogates)` | Function | Computes `(1 + exceedances) / (surrogates + 1)` |
 | `stats::benjamini_hochberg(p_values)` | Function | Computes Benjamini-Hochberg FDR q-values |
 
-`Config::validate` is public and returns `CausonError::Usage` for invalid settings.
+`Config::validate` is public and returns `CausonError::Usage` for invalid settings, including kernel lag bounds, surrogate bounds, and tab, carriage return, or newline in table column names.
 
 ## Configuration
 
@@ -66,13 +68,13 @@ Seeded random generation uses `StdRng`. Continuous surrogate seed mixing uses sp
 
 | Field | Type | CLI default | Meaning |
 | --- | --- | --- | --- |
-| `source` | `String` | Required | Source column name. Must not be empty after trimming whitespace. |
-| `target` | `String` | Required | Target column name. Must not be empty after trimming whitespace. |
+| `source` | `String` | Required | Source column name. Must not be empty after trimming whitespace. Must not contain tab, carriage return, or newline when `format` is `table`. |
+| `target` | `String` | Required | Target column name. Must not be empty after trimming whitespace. Must not contain tab, carriage return, or newline when `format` is `table`. |
 | `window` | `Option<usize>` | `None` | Window length in observations. `None` uses the full series. `Some(0)` is invalid. |
 | `hop` | `Option<usize>` | `None` | Hop between window starts. Equals `window` when unset. Requires `window`. `Some(0)` is invalid. |
 | `estimator` | `Estimator` | `discrete` | Transfer entropy estimator: `discrete`, `ordinal`, `kernel`, or `ksg`. |
-| `lags` | `[usize; 2]` | `[1, 1]` | Source and target history lags, recorded in every row. Both values must be positive. |
-| `surrogates` | `usize` | `199` | Number of surrogate series per window. Must be positive. |
+| `lags` | `[usize; 2]` | `[1, 1]` | Source and target history lags, recorded in every row. Both values must be positive. For `kernel`, each value must be 1 through 8 inclusive. |
+| `surrogates` | `usize` | `199` | Number of surrogate series per window. Must be 1 through 1,000,000 inclusive (`MAX_SURROGATES`). |
 | `alpha` | `f64` | `0.05` | Significance threshold, finite and inside `(0, 1)`. |
 | `seed` | `u64` | `0` | Seed for surrogate generation. |
 | `format` | `OutputFormat` | `jsonl` | Output format: `jsonl` or `table`. |
@@ -85,7 +87,10 @@ Seeded random generation uses `StdRng`. Continuous surrogate seed mixing uses sp
 - `hop` equal to `Some(0)`.
 - `hop` set while `window` is `None`.
 - Either lag equal to zero.
+- Either lag greater than 8 when `estimator` is `Kernel`.
 - `surrogates` equal to zero.
+- `surrogates` greater than `MAX_SURROGATES` (1,000,000).
+- `source` or `target` contains tab, carriage return, or newline when `format` is `Table`.
 
 ## Analysis flow
 
@@ -94,8 +99,8 @@ Seeded random generation uses `StdRng`. Continuous surrogate seed mixing uses sp
 1. Validate `config` with `Config::validate`. Failures return `Usage`.
 2. Resolve `source` and `target` columns from `Table`. `discrete` requires `ColumnKind::Discrete` columns. `ordinal`, `kernel`, and `ksg` require `ColumnKind::Continuous` columns. Missing, wrong-kind, empty, or mismatched-length columns return `Data`.
 3. Build complete windows through `window::WindowIter`. With `window: None`, one window covers the full series when the columns are non-empty. With `window: Some(W)`, `hop: Some(H)` starts windows at `0, H, 2 * H, ...` with `end = start + W`. When `window` is set and `hop` is unset, `H = W`. Trailing incomplete windows are dropped. Bound arithmetic is overflow-safe. No complete window returns `Data`.
-4. Compute one transfer entropy estimate per window through `estimate`. Non-finite estimates return `Data`. Series or windows shorter than the estimator minimum length return `Data`. Any zero estimate, including `-0.0`, is normalized to `0.0`. Estimator parameters and minimum length guards are in [estimate/README.md](estimate/README.md).
-5. Compute seeded surrogate nulls per window. Each window derives a base seed from `seed` and the zero-based window index. Discrete analysis calls `circular_shift_indices` with the configured surrogate count and base seed, rotates the source left by each offset against the fixed target, and counts surrogate estimates greater than or equal to the observed estimate. Continuous analysis calls `iaaft_surrogate` on the source with a per-surrogate seed mixed through splitmix64, preserves the exact sample multiset, approximates the original FFT amplitude spectrum, runs at most 100 iterations, and counts surrogate estimates greater than or equal to the observed estimate. One surrogate series is computed at a time and none are stored together. Non-finite surrogate estimates return `Data`. Generator details are in [surrogate/README.md](surrogate/README.md).
+4. Compute one transfer entropy estimate per window through `estimate`. Non-finite estimates return `Data`. Series or windows shorter than the estimator minimum length return `Data`. KSG returns `0.0` for constant source or target columns after the length guard. Any zero estimate, including `-0.0`, is normalized to `0.0`. Estimator parameters and minimum length guards are in [estimate/README.md](estimate/README.md).
+5. Compute seeded surrogate nulls per window. Each window derives a base seed from `seed` and the zero-based window index. Discrete analysis consumes lazy circular-shift offsets internally through the same seeded `StdRng` draw sequence as public `circular_shift_indices`, rotates the source left by each offset against the fixed target, and counts surrogate estimates greater than or equal to the observed estimate; `circular_shift_indices` remains available. Continuous analysis calls `iaaft_surrogate` on the source with a per-surrogate seed mixed through splitmix64, preserves the exact sample multiset, approximates the original FFT amplitude spectrum, runs at most 100 iterations, and counts surrogate estimates greater than or equal to the observed estimate. One surrogate series is computed at a time and none are stored together. Non-finite surrogate estimates return `Data`. Generator details are in [surrogate/README.md](surrogate/README.md).
 6. Compute each `p_value` with `stats::empirical_p_value` as `(1 + count(surrogate >= observed)) / (surrogates + 1)`. The value lies in `(0, 1]`.
 7. Compute `q_value` with `stats::benjamini_hochberg` across the report's window family, covering all rows of a multi-window report. A single-window report has `q_value` equal to `p_value`.
 8. Build `Report` rows in window order with half-open `window` bounds `{start, end}`, numeric `p_value` and `q_value`, configured metadata, and schema version `1`. `Report::to_jsonl()` emits schema `v:1` JSONL and `Report::to_table()` emits deterministic TSV. Same input, options, and seed produce byte-identical output. Changing the seed can change surrogates for non-constant series. Constant series have identical surrogates for any seed.

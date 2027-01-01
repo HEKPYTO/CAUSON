@@ -2,7 +2,7 @@ mod common;
 
 use std::path::Path;
 
-use causon::{Cli, Command, Config, Estimator, OutputFormat};
+use causon::{Cli, Command, Config, Estimator, MAX_SURROGATES, OutputFormat};
 use clap::Parser;
 use common::TempFile;
 
@@ -278,6 +278,38 @@ fn zero_window_hop_and_surrogates_exit_two() {
 }
 
 #[test]
+fn surrogate_limit_boundary_parses_and_rejects_above_max() {
+    let max = MAX_SURROGATES.to_string();
+    let above = (MAX_SURROGATES + 1).to_string();
+    let config = parse_with_value("--surrogates", &max);
+    assert_eq!(config.surrogates, MAX_SURROGATES);
+    assert_analyze_usage(&["--surrogates", &above]);
+}
+
+#[test]
+fn kernel_lags_accept_supported_range_and_reject_outside() {
+    for (lags, expected) in [("1,1", [1, 1]), ("8,8", [8, 8]), ("3,1", [3, 1])] {
+        let config = parse_config(&[
+            "causon",
+            "analyze",
+            "input.csv",
+            "--source",
+            "X",
+            "--target",
+            "Y",
+            "--estimator",
+            "kernel",
+            "--lags",
+            lags,
+        ]);
+        assert_eq!(config.lags, expected);
+    }
+    assert_analyze_usage_contains(&["--estimator", "kernel", "--lags", "9,1"], "lags");
+    assert_analyze_usage_contains(&["--estimator", "kernel", "--lags", "1,9"], "lags");
+    assert_analyze_usage_contains(&["--estimator", "kernel", "--lags", "0,1"], "lags");
+}
+
+#[test]
 fn hop_without_window_exits_two() {
     assert_analyze_usage(&["--hop", "10"]);
 }
@@ -361,7 +393,64 @@ fn invalid_config_exits_two_before_opening_missing_or_malformed_input() {
     assert_usage_before_open(malformed.path(), &["--window", "0"]);
     assert_usage_before_open(&missing, &["--hop", "10"]);
     assert_usage_before_open(malformed.path(), &["--surrogates", "0"]);
+    let above = (MAX_SURROGATES + 1).to_string();
     assert_usage_before_open(&missing, &["--lags", "0,1"]);
+    assert_usage_before_open(&missing, &["--surrogates", &above]);
+    assert_usage_before_open(&missing, &["--estimator", "kernel", "--lags", "9,1"]);
+}
+
+#[test]
+fn table_format_rejects_control_characters_before_opening_input() {
+    let missing = std::env::temp_dir().join(format!(
+        "causon-cli-{}-control-table.csv",
+        std::process::id()
+    ));
+    let path = missing.to_string_lossy();
+    for (source, target) in [("X\tZ", "Y"), ("X", "Y\tZ"), ("X\nZ", "Y"), ("X", "Y\rZ")] {
+        let output = common::run(&[
+            "analyze",
+            path.as_ref(),
+            "--source",
+            source,
+            "--target",
+            target,
+            "--format",
+            "table",
+        ]);
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("usage error"), "{stderr}");
+        assert!(stderr.contains("table"), "{stderr}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn jsonl_format_accepts_control_characters_in_column_names() {
+    let rows = "{\"X\\tZ\":0,\"Y\\nW\":1}\n".repeat(6);
+    let file = TempFile::new("control-names.jsonl", &rows);
+    let path = file.path().to_string_lossy();
+    let output = common::run(&[
+        "analyze",
+        path.as_ref(),
+        "--source",
+        "X\tZ",
+        "--target",
+        "Y\nW",
+        "--format",
+        "jsonl",
+        "--surrogates",
+        "1",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.is_empty(), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let row: serde_json::Value = serde_json::from_str(stdout.trim()).expect("json row");
+    assert_eq!(row["source"], "X\tZ");
+    assert_eq!(row["target"], "Y\nW");
+    assert!(stdout.contains("\\t"));
+    assert!(stdout.contains("\\n"));
 }
 
 #[test]

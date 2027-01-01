@@ -1,7 +1,7 @@
 mod common;
 
 use causon::input::{Column, ColumnKind, Table, read_table};
-use causon::{CausonError, Config, Estimator, OutputFormat, WindowBounds, analyze};
+use causon::{CausonError, Config, Estimator, MAX_SURROGATES, OutputFormat, WindowBounds, analyze};
 use common::TempFile;
 use infomeasure::estimators::traits::GlobalValue;
 use infomeasure::estimators::transfer_entropy::TransferEntropy;
@@ -168,6 +168,35 @@ fn config_validation_is_a_usage_error_before_table_checks() {
     assert_config_usage(|config| config.surrogates = 0, "surrogates");
     assert_config_usage(|config| config.source = " ".to_string(), "source");
     assert_config_usage(|config| config.target = " ".to_string(), "target");
+}
+#[test]
+fn kernel_lags_are_limited_to_supported_range() {
+    let mut config = base_config();
+    config.estimator = Estimator::Kernel;
+    config.lags = [8, 8];
+    config.validate().expect("maximum kernel lags");
+    for lags in [[9, 1], [1, 9], [0, 1], [1, 0]] {
+        config.lags = lags;
+        let message = expect_usage(config.validate());
+        assert!(message.contains("lags"), "{message}");
+    }
+    config.lags = [9, 1];
+    let message = expect_usage(config.validate());
+    assert!(message.contains("8"), "{message}");
+    config.estimator = Estimator::Discrete;
+    config.lags = [9, 1];
+    config.validate().expect("non-kernel lags remain positive");
+}
+
+#[test]
+fn surrogate_limit_boundary_is_enforced() {
+    let mut config = base_config();
+    config.surrogates = MAX_SURROGATES;
+    config.validate().expect("maximum surrogates accepted");
+    config.surrogates = MAX_SURROGATES + 1;
+    let message = expect_usage(config.validate());
+    assert!(message.contains("surrogates"), "{message}");
+    assert!(message.contains("1000000"), "{message}");
 }
 
 #[test]

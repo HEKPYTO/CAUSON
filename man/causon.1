@@ -16,19 +16,21 @@ causon \- directed information analysis for multi-column series
 .B causon
 computes directed information (transfer entropy) from a source column to a target column in a CSV or JSONL input file. Directed information is evidence of statistical dependence, not proof of causation.
 .PP
-Input format is detected from the first non-whitespace byte: JSONL when the byte is an opening brace, CSV otherwise. CSV input requires a header row. JSONL input uses one JSON object per line with named columns. The discrete estimator requires integer columns; ordinal, kernel, and ksg require finite numeric columns.
+Input format is detected from the first non-whitespace byte after an optional UTF-8 BOM is stripped: JSONL when the byte is an opening brace, CSV otherwise. CSV input requires a header row. JSONL input uses one JSON object per line with named columns. The discrete estimator requires integer columns; ordinal, kernel, and ksg require finite numeric columns. Input paths may be non-seekable, such as FIFOs or /dev/stdin; the detected prefix is replayed without seeking.
+.PP
+CSV blank lines outside quoted fields are data errors; blank lines inside quoted multiline fields are valid and a single normal trailing newline is accepted. JSONL blank lines and duplicate top-level keys are data errors.
 .PP
 Without \fB\-\-window\fR, one full-series window is evaluated. With \fB\-\-window\fR, complete windows advance by \fB\-\-hop\fR and incomplete trailing windows are dropped.
 .SH OPTIONS
 .TP
 \fBINPUT\fR
-Path to the input CSV or JSONL file. Required.
+Path to the input CSV or JSONL file, including non-seekable paths such as FIFOs and /dev/stdin. Required.
 .TP
 \fB\-\-source\fR \fICOL\fR
-Non-empty source column name. Required.
+Non-empty source column name. Required. Must not contain tab, carriage return, or newline with \fB\-\-format table\fR.
 .TP
 \fB\-\-target\fR \fICOL\fR
-Non-empty target column name. Required.
+Non-empty target column name. Required. Must not contain tab, carriage return, or newline with \fB\-\-format table\fR.
 .TP
 \fB\-\-window\fR \fIN\fR
 Rolling window length in samples; must be a positive integer. Default: unset (full series).
@@ -40,10 +42,10 @@ Step size between windows; must be a positive integer and requires \fB\-\-window
 Estimator to use: discrete, ordinal, kernel, or ksg. Default: discrete.
 .TP
 \fB\-\-lags\fR \fIL,K\fR
-Two comma-separated positive integers. Default: 1,1. For ksg, configured lags are recorded in output rows but ignored by the estimator.
+Two comma-separated positive integers. Default: 1,1. Kernel supports values from 1 through 8; values above 8 are a usage error. For ksg, configured lags are recorded in output rows but ignored by the estimator.
 .TP
 \fB\-\-surrogates\fR \fIN\fR
-Number of surrogate series; must be a positive integer. Default: 199.
+Number of surrogate series; must be an integer from 1 through 1,000,000 inclusive. Default: 199.
 .TP
 \fB\-\-alpha\fR \fIF\fR
 Finite significance threshold strictly between 0 and 1; recorded in each output row. Default: 0.05.
@@ -52,7 +54,7 @@ Finite significance threshold strictly between 0 and 1; recorded in each output 
 Unsigned 64-bit integer random seed. Default: 0.
 .TP
 \fB\-\-format\fR \fIFORMAT\fR
-Output format: jsonl or table. Default: jsonl.
+Output format: jsonl or table. Default: jsonl. Table format rejects tab, carriage return, or newline in source or target column names before input is opened; JSONL escapes these characters.
 .TP
 \fB\-\-verbose\fR
 Print per-window timing to standard error without changing standard output. Default: off.
@@ -63,7 +65,7 @@ Print help and exit with status 0.
 \fB\-\-version\fR
 Print version 0.1.0 and exit with status 0.
 .SH ESTIMATORS
-All estimators use configured history lags except ksg.
+Configured history lags apply to discrete, ordinal, and kernel; ksg ignores them.
 .TP
 .B discrete
 Discrete MLE transfer entropy for integer columns. Configured lags apply. Surrogates use circular shifts.
@@ -72,16 +74,18 @@ Discrete MLE transfer entropy for integer columns. Configured lags apply. Surrog
 Ordinal transfer entropy for continuous columns with fixed order 3, step 1, and stable embedding enabled. Configured lags apply. Surrogates use IAAFT.
 .TP
 .B kernel
-Kernel transfer entropy for continuous columns with a box kernel, fixed bandwidth 1.0, and step 1. Configured lags apply. Surrogates use IAAFT.
+Kernel transfer entropy for continuous columns with a box kernel, fixed bandwidth 1.0, and step 1. Configured lags from 1 through 8 apply. Surrogates use IAAFT.
 .TP
 .B ksg
 KSG transfer entropy for continuous columns with fixed k=3 and noise 0.0, provided by infomeasure 0.7.0. KSG ignores configured lags, history, and step. Because of this fixed-lag limitation, KSG estimates do not vary with \fB\-\-lags\fR; output rows still record the configured lag pair. Surrogates use IAAFT.
+.PP
+For ksg, a constant source or target column returns an estimate of 0.0 after the length guard; a short constant series still fails the length guard. With noise 0.0, quantized or repeated values can create distance ties that KSG does not resolve.
 .PP
 Each window computes an empirical p-value from seeded surrogates, with resolution 1/(surrogates+1). The discrete estimator uses circular-shift surrogates; ordinal, kernel, and ksg use IAAFT surrogates. q-values apply Benjamini-Hochberg false discovery rate control across report rows.
 .SH OUTPUTS
 JSONL output writes one compact JSON object per window with a trailing newline. The object has schema version 1 (\fBv\fR is 1) and fields in this order: v, window (start then end), source, target, measure, estimator, lags, surrogates, seed, alpha, estimate, p_value, q_value. Here measure is transfer_entropy, estimator is one of discrete, ordinal, kernel, or ksg, and lags is a two-element integer array. The JSON Schema ships as schema/causon-v1.schema.json.
 .PP
-Table output (\fB\-\-format table\fR) is tab-separated (TSV) with a header row and these columns: window_start, window_end, source, target, measure, estimator, lags, surrogates, seed, alpha, estimate, p_value, q_value. The lags column is written as L,K. An empty report produces no output.
+Table output (\fB\-\-format table\fR) is tab-separated (TSV) with a header row and these columns: window_start, window_end, source, target, measure, estimator, lags, surrogates, seed, alpha, estimate, p_value, q_value. The lags column is written as L,K. An empty report produces no output. Table format rejects tab, carriage return, or newline in source or target column names as a usage error before input is opened; JSONL output escapes these characters.
 .PP
 With \fB\-\-verbose\fR, each window writes a timing line in the form window START..END: SECONDSs to standard error. Standard output is unchanged.
 .SH EXIT STATUS
@@ -90,10 +94,10 @@ With \fB\-\-verbose\fR, each window writes a timing line in the form window STAR
 Success, including \fB\-\-help\fR and \fB\-\-version\fR.
 .TP
 .B 1
-Data or I/O error, including malformed input, missing, wrong-kind, empty, or mismatched columns, no complete window, a series too short for the estimator, and non-finite estimates.
+Data or I/O error, including malformed input, CSV blank lines outside quoted fields, duplicate top-level JSONL keys, missing, wrong-kind, empty, or mismatched columns, no complete window, a series too short for the estimator, and non-finite estimates.
 .TP
 .B 2
-Usage error, including invalid option values, missing required options, \fB\-\-hop\fR without \fB\-\-window\fR, zero window or hop, zero lags, zero surrogates, and alpha outside (0, 1).
+Usage error, including invalid option values, missing required options, \fB\-\-hop\fR without \fB\-\-window\fR, zero window or hop, zero lags, kernel lags outside 1 through 8, surrogates outside 1 through 1,000,000, table column names with tab, carriage return, or newline, and alpha outside (0, 1).
 .PP
 Errors are written to standard error.
 .SH EXAMPLES
@@ -124,6 +128,8 @@ causon analyze series.jsonl \-\-source X \-\-target Y \-\-estimator ordinal \-\-
 Directed information is evidence of statistical dependence, not proof of causation.
 .PP
 KSG ignores configured lags (fixed-lag limitation), and all estimator hyperparameters are fixed as listed under ESTIMATORS.
+.PP
+For ksg, constant source or target columns return 0.0 after the length guard. KSG noise is fixed at 0.0, so quantized or repeated values can create distance ties that the estimator does not resolve.
 .PP
 Rolling windows drop incomplete trailing windows; an input with no complete window is a data error.
 .PP

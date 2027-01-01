@@ -5,7 +5,7 @@ use causon::{CausonError, Config, Estimator, OutputFormat, analyze};
 use common::TempFile;
 use infomeasure::estimators::traits::GlobalValue;
 use infomeasure::estimators::transfer_entropy::TransferEntropy;
-use ndarray::Array1;
+use ndarray::{Array1, Axis};
 
 fn config(estimator: Estimator, lags: [usize; 2], surrogates: usize, seed: u64) -> Config {
     Config {
@@ -78,14 +78,64 @@ fn ordinal_matches_infomeasure_with_asymmetric_lags() {
     });
 }
 
+macro_rules! assert_kernel_parity {
+    ($src_lag:literal, $dst_lag:literal) => {
+        assert_parity(
+            Estimator::Kernel,
+            [$src_lag, $dst_lag],
+            |source, target, _lags| {
+                let source = source.clone().insert_axis(Axis(1));
+                let target = target.clone().insert_axis(Axis(1));
+                infomeasure::new_kernel_te!(
+                    &source,
+                    &target,
+                    $src_lag,
+                    $dst_lag,
+                    1,
+                    1,
+                    1,
+                    "box".to_string(),
+                    1.0
+                )
+                .global_value()
+            },
+        );
+    };
+}
+
+macro_rules! kernel_parity_for_source {
+    ($src_lag:literal, [$($dst_lag:literal),+]) => {
+        $(
+            assert_kernel_parity!($src_lag, $dst_lag);
+        )+
+    };
+}
+
 #[test]
-fn kernel_matches_infomeasure_with_asymmetric_lags() {
-    assert_parity(Estimator::Kernel, [2, 3], |source, target, lags| {
-        TransferEntropy::new_kernel(source, target, lags[0], lags[1], 1, 1.0).global_value()
-    });
-    assert_parity(Estimator::Kernel, [3, 1], |source, target, lags| {
-        TransferEntropy::new_kernel(source, target, lags[0], lags[1], 1, 1.0).global_value()
-    });
+fn kernel_matches_infomeasure_with_configured_lags() {
+    macro_rules! kernel_parity_grid {
+        ($($src_lag:literal),+ ; $dst_lags:tt) => {
+            $(
+                {
+                    kernel_parity_for_source!($src_lag, $dst_lags);
+                }
+            )+
+        };
+    }
+    kernel_parity_grid!(1, 2, 3, 4, 5, 6, 7, 8; [1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn kernel_lags_change_estimate() {
+    let (x, y) = continuous_data(240);
+    let table = continuous_table(x, y);
+    let first = analyze(&table, &config(Estimator::Kernel, [1, 1], 1, 7)).expect("first kernel");
+    let second = analyze(&table, &config(Estimator::Kernel, [3, 1], 1, 7)).expect("second kernel");
+    let first_estimate = first.rows[0].estimate;
+    let second_estimate = second.rows[0].estimate;
+    assert!(first_estimate.is_finite(), "{first_estimate}");
+    assert!(second_estimate.is_finite(), "{second_estimate}");
+    assert_ne!(first_estimate, second_estimate);
 }
 
 #[test]
@@ -93,6 +143,65 @@ fn ksg_matches_infomeasure_at_fixed_lags() {
     assert_parity(Estimator::Ksg, [1, 1], |source, target, lags| {
         TransferEntropy::new_ksg(source, target, lags[0], lags[1], 1, 3, 0.0).global_value()
     });
+}
+
+#[test]
+fn ksg_constant_columns_return_zero_estimate() {
+    let (x, y) = continuous_data(32);
+    let flat = vec![1.25; 32];
+    let cases = [
+        ("constant source", flat.clone(), y.clone()),
+        ("constant target", x.clone(), flat.clone()),
+        ("both constant", flat, vec![-2.5; 32]),
+    ];
+    for (label, source, target) in cases {
+        let table = continuous_table(source, target);
+        let report = analyze(&table, &config(Estimator::Ksg, [1, 1], 3, 7))
+            .unwrap_or_else(|error| panic!("{label}: {error}"));
+        let row = &report.rows[0];
+        assert_eq!(row.estimate, 0.0, "{label}");
+        assert_eq!(row.p_value, 1.0, "{label}");
+        assert_eq!(row.q_value, 1.0, "{label}");
+    }
+}
+
+#[test]
+fn ksg_constant_rolling_windows_return_zero_estimate() {
+    let source = vec![3.0; 24];
+    let target: Vec<f64> = (0..24).map(|i| ((i * 5 + i % 3) as f64) * 0.25).collect();
+    let table = continuous_table(source, target);
+    let mut settings = config(Estimator::Ksg, [1, 1], 2, 7);
+    settings.window = Some(8);
+    settings.hop = Some(4);
+    let report = analyze(&table, &settings).expect("rolling ksg");
+    assert_eq!(report.rows.len(), 5);
+    for row in &report.rows {
+        assert_eq!(row.estimate, 0.0);
+        assert_eq!(row.p_value, 1.0);
+    }
+}
+
+#[test]
+fn ksg_constant_series_preserves_length_guard() {
+    let short = continuous_table(vec![2.0; 5], vec![1.0; 5]);
+    let message = match analyze(&short, &config(Estimator::Ksg, [1, 1], 1, 7)) {
+        Err(CausonError::Data(message)) => message,
+        other => panic!("expected data error, got {other:?}"),
+    };
+    assert!(message.contains("length"), "{message}");
+    let minimum = continuous_table(vec![2.0; 6], vec![1.0; 6]);
+    let report = analyze(&minimum, &config(Estimator::Ksg, [1, 1], 1, 7)).expect("minimum length");
+    assert_eq!(report.rows[0].estimate, 0.0);
+    let lagged_short = continuous_table(vec![2.0; 7], vec![1.0; 7]);
+    let message = match analyze(&lagged_short, &config(Estimator::Ksg, [3, 1], 1, 7)) {
+        Err(CausonError::Data(message)) => message,
+        other => panic!("expected data error, got {other:?}"),
+    };
+    assert!(message.contains("length"), "{message}");
+    let lagged_minimum = continuous_table(vec![2.0; 8], vec![1.0; 8]);
+    let report =
+        analyze(&lagged_minimum, &config(Estimator::Ksg, [3, 1], 1, 7)).expect("lagged minimum");
+    assert_eq!(report.rows[0].estimate, 0.0);
 }
 
 #[test]

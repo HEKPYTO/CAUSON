@@ -9,7 +9,7 @@ pub mod surrogate;
 pub mod window;
 
 pub use cli::{AnalyzeArgs, Cli, Command};
-pub use config::{Config, Estimator, OutputFormat};
+pub use config::{Config, Estimator, MAX_SURROGATES, OutputFormat};
 pub use error::CausonError;
 pub use input::{Column, ColumnKind, Table, read_table};
 pub use report::{Report, SCHEMA_VERSION, WindowBounds, WindowResult};
@@ -100,9 +100,9 @@ fn count_exceedances(
 ) -> Result<usize, CausonError> {
     match source {
         Series::Discrete(values) => {
-            let shifts =
-                surrogate::circular_shift_indices(values.len(), config.surrogates, base_seed)?;
-            shifts.into_iter().try_fold(0usize, |count, shift| {
+            let mut shifts =
+                surrogate::circular_shift_offsets(values.len(), config.surrogates, base_seed)?;
+            shifts.try_fold(0usize, |count, shift| {
                 let shifted = surrogate::circular_shift(values, shift);
                 let estimate =
                     estimate_series(Series::Discrete(&shifted), target, estimator, config.lags)?;

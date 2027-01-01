@@ -1,4 +1,22 @@
-use causon::{Estimator, Report, SCHEMA_VERSION, WindowBounds, WindowResult};
+use causon::{
+    CausonError, Config, Estimator, OutputFormat, Report, SCHEMA_VERSION, WindowBounds,
+    WindowResult,
+};
+
+fn config(format: OutputFormat, source: &str, target: &str) -> Config {
+    Config {
+        source: source.to_string(),
+        target: target.to_string(),
+        window: None,
+        hop: None,
+        estimator: Estimator::Discrete,
+        lags: [1, 1],
+        surrogates: 199,
+        alpha: 0.05,
+        seed: 0,
+        format,
+    }
+}
 
 const HEADER: &str = "window_start\twindow_end\tsource\ttarget\tmeasure\testimator\tlags\tsurrogates\tseed\talpha\testimate\tp_value\tq_value\n";
 
@@ -106,4 +124,36 @@ fn multiple_windows_include_lags_labels_and_trailing_newlines() {
 fn empty_report_table_is_empty_string() {
     let report = Report { rows: Vec::new() };
     assert_eq!(report.to_table(), "");
+}
+
+#[test]
+fn table_format_rejects_control_characters_in_column_names() {
+    for bad in ['\t', '\r', '\n'] {
+        for (source, target) in [
+            (format!("A{bad}B"), "Y".to_string()),
+            ("X".to_string(), format!("A{bad}B")),
+        ] {
+            let result = config(OutputFormat::Table, &source, &target).validate();
+            match result {
+                Err(CausonError::Usage(message)) => {
+                    assert!(message.contains("table"), "{message}");
+                }
+                other => panic!("expected usage error, got {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn jsonl_format_allows_control_characters_in_column_names() {
+    for bad in ['\t', '\r', '\n'] {
+        for (source, target) in [
+            (format!("A{bad}B"), "Y".to_string()),
+            ("X".to_string(), format!("A{bad}B")),
+        ] {
+            config(OutputFormat::Jsonl, &source, &target)
+                .validate()
+                .expect("jsonl allows control characters");
+        }
+    }
 }
